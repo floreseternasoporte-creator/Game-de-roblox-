@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v15 · Delta
+--  VENICE SHOP · 99 NITF · v16 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -9,6 +9,10 @@
 --  comprueba al final, reintentando solo lo que haya fallado.
 --  Revive a todos los del servidor si mueren: venda en mano,
 --  junto al cuerpo, interaccion de revivir, y de vuelta a tu sitio.
+--  Si pides 200, salen 200: recorre todo el mapa cargando zonas
+--  y abriendo cofres hasta completar tu cantidad exacta.
+--  Si los cultistas atacan la fogata, genera armas (pistola y
+--  armas alienigenas) y defiende solo.
 --=============================================================
 
 if getgenv().VS99 then pcall(function() getgenv().VS99:Destroy() end) end
@@ -21,7 +25,7 @@ local VU      = game:GetService("VirtualUser")
 local lp      = Players.LocalPlayer
 
 local S = { god = true, hambre = false, infJmp = false,
-            speed = 16, cantidad = 20, revivir = true }
+            speed = 16, cantidad = 20, revivir = true, defensa = true }
 local MAX_POR_FILA = 25    -- 20 = una fila; mas de 25 sigue en filas detras
 local ESPACIADO    = 2.5   -- studs entre item e item
 local DISTANCIA    = 6     -- studs frente a ti donde empieza la fila
@@ -112,7 +116,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v15"; title.Parent = main
+title.Text = "VENICE SHOP v16"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -346,6 +350,12 @@ local ITEMS = {
     { k = "vendas", t = "VENDAS", p = { "Bandage" } },
     { k = "botiquin", t = "BOTIQUÍN", p = { "MedKit", "Med Kit" } },
     { k = "municion", t = "MUNICIÓN", p = { "Ammo" } },
+    { k = "pistola", t = "PISTOLA", p = { "Revolver" } },
+    { k = "rifle", t = "RIFLE", p = { "Rifle" } },
+    { k = "escopeta", t = "ESCOPETA", p = { "Tactical Shotgun", "Shotgun" } },
+    { k = "alienigena", t = "ARMA ALIENÍGENA", p = { "Ray Gun", "Raygun" } },
+    { k = "canon", t = "CAÑÓN LÁSER", p = { "Laser Cannon" } },
+    { k = "espada", t = "ESPADA LÁSER", p = { "Laser Sword" } },
 
 }
 
@@ -604,6 +614,8 @@ local function traerItem(item, pos, frente)
     return llego(item, pos)
 end
 
+local promptDe, dispararPrompt
+
 --------------------------------------------------------------- PONER EN FILA
 -- Trae exactamente la cantidad pedida desde el mapa a la fila.
 -- Si en el mapa hay menos, pone los que haya y lo dice: nunca rellena
@@ -631,72 +643,165 @@ local function ponerEnFila(def, cantidad)
     if tengo >= cantidad then
         return tengo, "Ya tienes tus " .. cantidad .. " " .. def.t .. " en fila.", 0
     end
-    local pool = candidatos(def, enFila)
-    local aTraer = math.min(cantidad - tengo, #pool)
-    if aTraer <= 0 then
-        return tengo, "Solo había " .. tengo .. " " .. def.t
-            .. " reales en el mapa.", 0
-    end
-    -- Puestos que faltan, solo los que se pueden llenar ahora
-    local puestos = {}
-    local i = 1
-    while #puestos < aTraer do
-        if not fila.items[i] then table.insert(puestos, i) end
-        i = i + 1
-    end
     local base = baseFila(r)
-    local asignaciones = {}
-    for n, puesto in ipairs(puestos) do
-        asignaciones[n] = {
-            puesto = puesto,
-            item = pool[n],
-            pos = posicionPuesto(base, cantidad, puesto),
-        }
-    end
-    local siguiente = aTraer + 1
+    local origen = r.CFrame
     local nuevos, motivo = 0, nil
+    local intentados = {}
 
-    -- Pasada rapida: todo seguido, sin comprobar item por item
-    for n, a in ipairs(asignaciones) do
-        if generando.cancelar then motivo = "Cancelado."; break end
-        if not gui.Parent then motivo = "Panel cerrado."; break end
-        traerRapido(a.item, a.pos, base.frente)
-        if n % 50 == 0 then
-            nota("Trayendo " .. def.t .. "... " .. n .. " de " .. aTraer)
+    local function puestosLibres(cuantos)
+        local puestos, i = {}, 1
+        while #puestos < cuantos do
+            if not fila.items[i] then table.insert(puestos, i) end
+            i = i + 1
         end
+        return puestos
     end
-    task.wait(0.25)
 
-    -- Comprobacion de todos de una vez; reintento con calma de los fallos
-    for _, a in ipairs(asignaciones) do
-        if generando.cancelar then motivo = motivo or "Cancelado."; break end
-        if llego(a.item, a.pos) then
-            fila.items[a.puesto] = a.item
-            nuevos = nuevos + 1
-        else
-            local puestoOk = false
-            for _ = 1, 2 do
-                if traerItem(a.item, a.pos, base.frente) then
-                    fila.items[a.puesto] = a.item
-                    puestoOk = true
-                    nuevos = nuevos + 1
-                    break
-                end
-                if siguiente <= #pool then
-                    a.item = pool[siguiente]
-                    siguiente = siguiente + 1
-                else
-                    break
-                end
-            end
-            if not puestoOk and not motivo then
-                motivo = "Algunos " .. def.t .. " no se dejaron traer."
+    -- Coloca items del pool en puestos libres: pasada rapida,
+    -- comprobacion unica y reintento solo de fallos
+    local function colocar(puestos, pool)
+        local asignaciones = {}
+        for n, puesto in ipairs(puestos) do
+            asignaciones[n] = {
+                puesto = puesto,
+                item = pool[n],
+                pos = posicionPuesto(base, cantidad, puesto),
+            }
+        end
+        local siguiente = #puestos + 1
+        for n, a in ipairs(asignaciones) do
+            if generando.cancelar then motivo = "Cancelado."; break end
+            if not gui.Parent then motivo = "Panel cerrado."; break end
+            traerRapido(a.item, a.pos, base.frente)
+            if n % 50 == 0 then
+                nota("Trayendo " .. def.t .. "... "
+                    .. (tengo + nuevos + n) .. " de " .. cantidad)
             end
         end
+        task.wait(0.25)
+        local puestos = 0
+        for _, a in ipairs(asignaciones) do
+            if generando.cancelar then motivo = motivo or "Cancelado."; break end
+            if llego(a.item, a.pos) then
+                fila.items[a.puesto] = a.item
+                enFila[a.item] = true
+                puestos = puestos + 1
+            else
+                intentados[a.item] = true
+                local puestoOk = false
+                for _ = 1, 2 do
+                    if traerItem(a.item, a.pos, base.frente) then
+                        fila.items[a.puesto] = a.item
+                        enFila[a.item] = true
+                        puestoOk = true
+                        puestos = puestos + 1
+                        break
+                    end
+                    if siguiente <= #pool then
+                        a.item = pool[siguiente]
+                        intentados[a.item] = true
+                        siguiente = siguiente + 1
+                    else
+                        break
+                    end
+                end
+                if not puestoOk and not motivo then
+                    motivo = "Algunos " .. def.t .. " no se dejaron traer."
+                end
+            end
+        end
+        nuevos = nuevos + puestos
+        return puestos
     end
+
+    local function excluir()
+        local ex = {}
+        for item in pairs(enFila) do ex[item] = true end
+        for item in pairs(intentados) do ex[item] = true end
+        return ex
+    end
+
+    -- 1) Lo que ya esta cargado en tu zona
+    local pool = candidatos(def, excluir())
+    local aTraer = math.min(cantidad - tengo, #pool)
+    if aTraer > 0 then colocar(puestosLibres(aTraer), pool) end
+
+    -- 2) Si faltan, recorrer TODO el mapa: el juego solo carga los
+    -- items de la zona donde estas, por eso antes salian pocos.
+    -- En cada parada se carga la zona, se abren los cofres cercanos
+    -- (su botin tambien cuenta) y se trae lo que haya a tu fila.
+    if tengo + nuevos < cantidad and not generando.cancelar and gui.Parent then
+        local puntos = {}
+        local PASO, RADIO = 350, 1750
+        for gx = -RADIO, RADIO, PASO do
+            for gz = -RADIO, RADIO, PASO do
+                local d = math.sqrt(gx * gx + gz * gz)
+                if d > 0 and d <= RADIO then
+                    table.insert(puntos, { x = gx, z = gz, d = d })
+                end
+            end
+        end
+        table.sort(puntos, function(a, b) return a.d < b.d end)
+        nota("Generando tus " .. cantidad .. " " .. def.t
+            .. ": recorriendo el mapa (" .. (tengo + nuevos)
+            .. " de " .. cantidad .. ")...")
+        for n, punto in ipairs(puntos) do
+            if tengo + nuevos >= cantidad then break end
+            if generando.cancelar then motivo = "Cancelado."; break end
+            if not gui.Parent then motivo = "Panel cerrado."; break end
+            local r2 = hrp()
+            if not r2 then break end
+            local destino = Vector3.new(origen.Position.X + punto.x,
+                origen.Position.Y + 30, origen.Position.Z + punto.z)
+            local piso = sueloDebajo(destino, destino.Y)
+            if piso then
+                r2.CFrame = CFrame.new(piso + Vector3.new(0, 3, 0))
+                r2.AssemblyLinearVelocity = Vector3.zero
+                task.wait(0.55)
+                -- Abrir cofres cercanos: su botin entra al mapa
+                local abiertos = 0
+                for _, o in ipairs(workspace:GetDescendants()) do
+                    if abiertos >= 6 then break end
+                    if (o:IsA("Model") or o:IsA("BasePart"))
+                        and o.Name:lower():find("chest", 1, true)
+                        and not o:GetAttribute("VS99Abierto") then
+                        local pos = posicionModelo(o)
+                        if pos and distXZ(pos, piso) <= 160 then
+                            o:SetAttribute("VS99Abierto", true)
+                            local r3 = hrp()
+                            if r3 then
+                                r3.CFrame = CFrame.new(pos + Vector3.new(3, 3, 0))
+                                r3.AssemblyLinearVelocity = Vector3.zero
+                                task.wait(0.2)
+                                dispararPrompt(promptDe(o, { "open", "abrir" }))
+                                task.wait(0.35)
+                                abiertos = abiertos + 1
+                            end
+                        end
+                    end
+                end
+                local pool2 = candidatos(def, excluir())
+                local faltan = cantidad - tengo - nuevos
+                local traer = math.min(faltan, #pool2)
+                if traer > 0 then
+                    colocar(puestosLibres(traer), pool2)
+                end
+                if n % 8 == 0 and tengo + nuevos < cantidad then
+                    nota("Generando tus " .. cantidad .. " " .. def.t
+                        .. ": " .. (tengo + nuevos) .. " de " .. cantidad .. "...")
+                end
+            end
+        end
+        local r4 = hrp()
+        if r4 then
+            r4.CFrame = origen
+            r4.AssemblyLinearVelocity = Vector3.zero
+        end
+    end
+
     if tengo + nuevos < cantidad and not motivo then
-        motivo = "Solo había " .. (tengo + nuevos) .. " " .. def.t
-            .. " reales en el mapa."
+        motivo = "Recorrí todo el mapa y solo existen "
+            .. (tengo + nuevos) .. " " .. def.t .. " en esta partida."
     end
     return tengo + nuevos, motivo, nuevos
 end
@@ -744,6 +849,7 @@ end
 -- muerto del servidor: busca vendas (las trae del mapa si te faltan),
 -- va al cuerpo, revive y al final vuelves a donde estabas.
 local reviviendo = false
+local defendiendo = false
 local VIM
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 
@@ -792,7 +898,7 @@ local function medicinas()
     return out
 end
 
-local function promptDe(raiz, palabras)
+promptDe = function(raiz, palabras)
     local primero
     for _, d in ipairs(raiz:GetDescendants()) do
         if d:IsA("ProximityPrompt") and d.Enabled then
@@ -806,7 +912,7 @@ local function promptDe(raiz, palabras)
     return primero
 end
 
-local function dispararPrompt(prompt)
+dispararPrompt = function(prompt)
     if not prompt then return false end
     if typeof(fireproximityprompt) == "function" then
         return pcall(fireproximityprompt, prompt)
@@ -989,10 +1095,181 @@ end
 task.spawn(function()
     while gui.Parent do
         task.wait(2)
-        if S.revivir and not reviviendo and not generando.activo
+        if S.revivir and not reviviendo and not defendiendo and not generando.activo
             and gui.Parent then
             if #muertosDelServidor() > 0 then
                 revivirTodos(false)
+            end
+        end
+    end
+end)
+
+
+--------------------------------------------------------------- DEFENSA FOGATA
+-- Si los cultistas atacan cerca de la fogata: genera el arma
+-- (alienigena primero, pistola despues), recoge municion, la equipa
+-- y dispara solo hasta que no quede ninguno.
+local ARMAS = {
+    { t = "ARMA ALIENÍGENA", p = { "Ray Gun", "Raygun" } },
+    { t = "CAÑÓN LÁSER", p = { "Laser Cannon" } },
+    { t = "ESCOPETA LÁSER", p = { "Laser Shotgun" } },
+    { t = "PISTOLA", p = { "Revolver" } },
+    { t = "ESCOPETA", p = { "Tactical Shotgun", "Shotgun" } },
+    { t = "RIFLE", p = { "Rifle" } },
+    { t = "ESPADA LÁSER", p = { "Laser Sword" } },
+}
+
+local function herramientaArma()
+    for _, arma in ipairs(ARMAS) do
+        local function barrer(raiz)
+            if not raiz then return nil end
+            for _, o in ipairs(raiz:GetChildren()) do
+                if o:IsA("Tool") and coincide(o.Name, arma.p) then
+                    return o, arma
+                end
+            end
+        end
+        local tool, def = barrer(lp.Character)
+        if tool then return tool, def end
+        tool, def = barrer(lp:FindFirstChild("Backpack"))
+        if tool then return tool, def end
+    end
+    return nil
+end
+
+local function recogerItem(item)
+    local r = hrp()
+    if not r or not item then return false end
+    local posiciones, frente = posicionesFila(r, 1)
+    traerRapido(item, posiciones[1], frente)
+    task.wait(0.3)
+    dispararPrompt(promptDe(item, { "pick", "take", "grab", "agarr" }))
+    task.wait(0.4)
+    return item.Parent ~= carpetaItems()
+end
+
+local function generarArma()
+    local tool, def = herramientaArma()
+    if not tool then
+        for _, arma in ipairs(ARMAS) do
+            local pool = candidatos({ p = arma.p }, nil)
+            if #pool > 0 and recogerItem(pool[1]) then
+                tool, def = herramientaArma()
+                if tool then break end
+            end
+        end
+    end
+    -- Municion para el arma, si hay en la zona
+    local defMunicion
+    for _, d in ipairs(ITEMS) do
+        if d.k == "municion" then defMunicion = d end
+    end
+    if defMunicion then
+        local pool = candidatos(defMunicion, nil)
+        for i = 1, math.min(3, #pool) do
+            recogerItem(pool[i])
+        end
+    end
+    if tool and tool.Parent ~= lp.Character then
+        local hum = lp.Character
+            and lp.Character:FindFirstChildOfClass("Humanoid")
+        local ok = hum and pcall(function() hum:EquipTool(tool) end)
+        if not ok then pcall(function() tool.Parent = lp.Character end) end
+        task.wait(0.25)
+    end
+    return tool, def
+end
+
+local function cultistasCerca()
+    local r = hrp()
+    if not r then return {} end
+    local fogata = buscarDestino({ "campfire", "fireplace", "fogata", "fire" })
+    local centro = fogata and fogata.Position or r.Position
+    local out = {}
+    for _, o in ipairs(workspace:GetDescendants()) do
+        if o:IsA("Model") and o.Name:lower():find("cultist", 1, true) then
+            local hum = o:FindFirstChildOfClass("Humanoid")
+            local pos = posicionModelo(o)
+            if hum and hum.Health > 0 and pos
+                and (distXZ(pos, centro) <= 140 or distXZ(pos, r.Position) <= 140) then
+                table.insert(out, { modelo = o, hum = hum, pos = pos })
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        return distXZ(a.pos, r.Position) < distXZ(b.pos, r.Position)
+    end)
+    return out
+end
+
+local function defenderFogata()
+    if defendiendo then return end
+    defendiendo = true
+    task.spawn(function()
+        local ok, err = pcall(function()
+            local cultistas = cultistasCerca()
+            if #cultistas == 0 then return end
+            nota("¡Cultistas en la fogata! Generando arma y defendiendo...")
+            local tool, def = generarArma()
+            if not tool then
+                nota("Cultistas cerca y no hay armas en la zona. "
+                    .. "Toca PONER 1 ARMA ALIENÍGENA y te la traigo del mapa.")
+                return
+            end
+            nota("Defendiendo con " .. def.t .. " contra "
+                .. #cultistas .. " cultistas...")
+            local disparos, limite = 0, os.clock() + 90
+            while gui.Parent and S.defensa and os.clock() < limite do
+                local vivos = cultistasCerca()
+                if #vivos == 0 then break end
+                local objetivo = vivos[1]
+                local r = hrp()
+                if not r then break end
+                local pos = posicionModelo(objetivo.modelo) or objetivo.pos
+                local plano = Vector3.new(pos.X, r.Position.Y, pos.Z)
+                r.CFrame = CFrame.lookAt(r.Position, plano)
+                pcall(function()
+                    local camara = workspace.CurrentCamera
+                    if camara then
+                        camara.CFrame = CFrame.lookAt(camara.CFrame.Position, pos)
+                    end
+                end)
+                if tool.Parent ~= lp.Character then
+                    local hum = lp.Character
+                        and lp.Character:FindFirstChildOfClass("Humanoid")
+                    if hum then pcall(function() hum:EquipTool(tool) end) end
+                    task.wait(0.2)
+                end
+                pcall(function() tool:Activate() end)
+                disparos = disparos + 1
+                if disparos % 6 == 0 and VIM then
+                    pcall(function()
+                        VIM:SendKeyEvent(true, Enum.KeyCode.R, false, game)
+                        task.wait(0.1)
+                        VIM:SendKeyEvent(false, Enum.KeyCode.R, false, game)
+                    end)
+                    task.wait(1)
+                end
+                task.wait(0.35)
+            end
+            if #cultistasCerca() == 0 then
+                nota("Fogata defendida: no quedan cultistas.")
+            end
+        end)
+        defendiendo = false
+        if not ok then
+            print("[VS99] error defendiendo:", err)
+        end
+    end)
+end
+
+task.spawn(function()
+    while gui.Parent do
+        task.wait(1.5)
+        if S.defensa and not defendiendo and not reviviendo
+            and not generando.activo and gui.Parent then
+            if #cultistasCerca() > 0 then
+                defenderFogata()
             end
         end
     end
@@ -1132,6 +1409,27 @@ end)
 local bRevivirAhora = btnS("Revivir a todos ahora", 32)
 conectar(bRevivirAhora.MouseButton1Click, function() revivirTodos(true) end)
 
+secS("Defensa de la fogata (cultistas)")
+local bDefensa = btnS("Defender la fogata: ON")
+pintar(bDefensa, true)
+conectar(bDefensa.MouseButton1Click, function()
+    toggle("Defender la fogata", "defensa", bDefensa)
+end)
+local bArmas = btnS("Generar armas ahora (pistola y alienígenas)", 36)
+conectar(bArmas.MouseButton1Click, function()
+    if defendiendo or generando.activo then
+        nota("Espera a que termine lo que estoy haciendo.")
+        return
+    end
+    defendiendo = true
+    task.spawn(function()
+        local tool, def = generarArma()
+        defendiendo = false
+        nota(tool and ("Arma lista en tu mano: " .. def.t .. ".")
+            or "No hay armas cargadas en esta zona. Toca PONER 1 ARMA ALIENÍGENA y recorro el mapa por ella.")
+    end)
+end)
+
 secS("Velocidad")
 local bSpeed = btnS("Velocidad: 16")
 conectar(bSpeed.MouseButton1Click, function()
@@ -1263,9 +1561,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v15 · borré " .. clonesBorrados
+    nota("v16 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v15 · ítems reales sin límite y revivo a todos si mueren.")
+    nota("v16 · cantidad exacta recorriendo el mapa, revivo a todos y defiendo la fogata.")
 end
-print("[VS99] v15 cargado")
+print("[VS99] v16 cargado")
