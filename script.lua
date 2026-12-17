@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v26 · Delta
+--  VENICE SHOP · 99 NITF · v27 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v26"; title.Parent = main
+title.Text = "VENICE SHOP v27"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -882,32 +882,36 @@ generarSegunTipo = function(def, faltan)
             end
         end
     elseif def.k == "carne" then
+        -- Cazar donde estan, todos a la vez: nada de arrastrarte
+        -- el animal vivo. La carne cae al mapa y luego va a tu fila.
         local hacha = equiparHerramienta({ "Axe", "Chainsaw", "Spear" })
-        local animales = modelosCerca(
-            { "Wolf", "Bunny", "Rabbit", "Bear", "Alpha" }, 220)
-        for _, animal in ipairs(animales) do
-            if generando.cancelar or not gui.Parent then break end
-            local hum = animal.modelo:FindFirstChildOfClass("Humanoid")
-            if hum and hum.Health > 0 then
-                -- Traer el animal frente a ti y cazarlo ahi
-                local posiciones, frente = posicionesFila(r, 1)
-                traerRapido(animal.modelo, posiciones[1], frente)
-                task.wait(0.3)
-                if hacha then
-                    for _ = 1, 12 do
-                        if hum.Health <= 0 then break end
-                        local pos = posicionModelo(animal.modelo)
-                        if pos then
-                            local plano = Vector3.new(pos.X, r.Position.Y, pos.Z)
-                            r.CFrame = CFrame.lookAt(r.Position, plano)
-                        end
-                        danar(animal.modelo, hacha)
-                        task.wait(0.3)
+        if hacha then
+            local animales = modelosCerca(
+                { "Wolf", "Bunny", "Rabbit", "Bear", "Alpha", "Fish",
+                  "Salmon", "Frog" }, 600)
+            for _ = 1, 15 do
+                if generando.cancelar or not gui.Parent then break end
+                if faltan
+                    and #candidatos({ p = { "Morsel", "Steak", "Ribs" } },
+                        nil) >= faltan then
+                    break
+                end
+                local vivos = 0
+                for _, animal in ipairs(animales) do
+                    local hum = animal.modelo:FindFirstChildOfClass("Humanoid")
+                    if hum and hum.Health > 0 then
+                        vivos = vivos + 1
+                        task.spawn(function()
+                            danar(animal.modelo, hacha)
+                        end)
                     end
                 end
+                if vivos == 0 then break end
+                task.wait(0.2)
             end
         end
-        task.wait(0.4)
+        abrirCofresCargados(true)
+        task.wait(0.3)
     else
         -- Armas, vendas, municion, hierro...: cofres en bucle,
         -- enemigos que sueltan botin al morir y crafteo del juego
@@ -2158,9 +2162,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v26 · borré " .. clonesBorrados
+    nota("v27 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v26 · rápido, ofrendas reales y terminal grande en Log.")
+    nota("v27 · carne cazada de verdad, sin traerte conejos vivos.")
 end
-print("[VS99] v26 cargado")
+print("[VS99] v27 cargado")
