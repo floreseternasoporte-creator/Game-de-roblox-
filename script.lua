@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v14 · Delta
+--  VENICE SHOP · 99 NITF · v15 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -7,6 +7,8 @@
 --  Escribes el numero (ej. 20), tocas CARNE y llegan 20 carnes.
 --  Sin limite de cantidad y rapido: arrastra todo seguido y
 --  comprueba al final, reintentando solo lo que haya fallado.
+--  Revive a todos los del servidor si mueren: venda en mano,
+--  junto al cuerpo, interaccion de revivir, y de vuelta a tu sitio.
 --=============================================================
 
 if getgenv().VS99 then pcall(function() getgenv().VS99:Destroy() end) end
@@ -19,7 +21,7 @@ local VU      = game:GetService("VirtualUser")
 local lp      = Players.LocalPlayer
 
 local S = { god = true, hambre = false, infJmp = false,
-            speed = 16, cantidad = 20 }
+            speed = 16, cantidad = 20, revivir = true }
 local MAX_POR_FILA = 25    -- 20 = una fila; mas de 25 sigue en filas detras
 local ESPACIADO    = 2.5   -- studs entre item e item
 local DISTANCIA    = 6     -- studs frente a ti donde empieza la fila
@@ -110,7 +112,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v14"; title.Parent = main
+title.Text = "VENICE SHOP v15"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -735,6 +737,267 @@ local function ponerItems(def)
     end)
 end
 
+
+--------------------------------------------------------------- REVIVIR A TODOS
+-- En 99 Noches se revive con venda o botiquin en la mano, junto al
+-- cuerpo, manteniendo la interaccion. Esto lo hace solo por cada
+-- muerto del servidor: busca vendas (las trae del mapa si te faltan),
+-- va al cuerpo, revive y al final vuelves a donde estabas.
+local reviviendo = false
+local VIM
+pcall(function() VIM = game:GetService("VirtualInputManager") end)
+
+local function estadoJugador(player)
+    local char = player and player.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum then return nil, nil, false end
+    local muerto = hum.Health <= 0
+        or player:GetAttribute("Dead") == true
+        or player:GetAttribute("Downed") == true
+        or char:GetAttribute("Dead") == true
+        or char:GetAttribute("Downed") == true
+    return char, hum, muerto
+end
+
+local function muertosDelServidor()
+    local out = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= lp then
+            local _, _, muerto = estadoJugador(player)
+            if muerto then table.insert(out, player) end
+        end
+    end
+    return out
+end
+
+local function esMedicina(nombre)
+    local n = nombre:lower()
+    return n:find("bandage", 1, true) ~= nil
+        or n:find("medkit", 1, true) ~= nil
+        or n:find("med kit", 1, true) ~= nil
+end
+
+local function medicinas()
+    local out = {}
+    local function barrer(raiz)
+        if not raiz then return end
+        for _, o in ipairs(raiz:GetChildren()) do
+            if o:IsA("Tool") and esMedicina(o.Name) then
+                table.insert(out, o)
+            end
+        end
+    end
+    barrer(lp.Character)
+    barrer(lp:FindFirstChild("Backpack"))
+    return out
+end
+
+local function promptDe(raiz, palabras)
+    local primero
+    for _, d in ipairs(raiz:GetDescendants()) do
+        if d:IsA("ProximityPrompt") and d.Enabled then
+            if not primero then primero = d end
+            local texto = ((d.ActionText or "") .. " " .. (d.ObjectText or "")):lower()
+            for _, palabra in ipairs(palabras) do
+                if texto:find(palabra, 1, true) then return d end
+            end
+        end
+    end
+    return primero
+end
+
+local function dispararPrompt(prompt)
+    if not prompt then return false end
+    if typeof(fireproximityprompt) == "function" then
+        return pcall(fireproximityprompt, prompt)
+    end
+    return false
+end
+
+-- Si te faltan vendas, trae vendas reales del mapa y las recoge
+local function asegurarMedicina(cuantas)
+    local intentos = 0
+    while #medicinas() < cuantas and intentos < cuantas + 2 do
+        intentos = intentos + 1
+        local def
+        for _, d in ipairs(ITEMS) do
+            if d.k == "vendas" then def = d end
+        end
+        local pool = def and candidatos(def, nil) or {}
+        if #pool == 0 then
+            for _, d in ipairs(ITEMS) do
+                if d.k == "botiquin" then def = d end
+            end
+            pool = def and candidatos(def, nil) or {}
+        end
+        if #pool == 0 then break end
+        local r = hrp()
+        if not r then break end
+        local posiciones, frente = posicionesFila(r, 1)
+        local item = pool[1]
+        traerRapido(item, posiciones[1], frente)
+        task.wait(0.3)
+        local antes = #medicinas()
+        dispararPrompt(promptDe(item, { "pick", "take", "grab", "agarr" }))
+        task.wait(0.5)
+        if #medicinas() <= antes then break end
+    end
+    return #medicinas()
+end
+
+local function equiparMedicina()
+    local lista = medicinas()
+    if #lista == 0 then return nil end
+    local tool = lista[1]
+    if tool.Parent ~= lp.Character then
+        local hum = lp.Character
+            and lp.Character:FindFirstChildOfClass("Humanoid")
+        local ok = hum and pcall(function() hum:EquipTool(tool) end)
+        if not ok then pcall(function() tool.Parent = lp.Character end) end
+        task.wait(0.25)
+    end
+    return tool
+end
+
+-- Si el juego expone un remote de revivir, se prueba primero:
+-- revivir sin moverte de tu sitio
+local remotesRevivir
+local function intentarRemoteRevivir(player)
+    if not remotesRevivir then
+        remotesRevivir = {}
+        for _, o in ipairs(todosRemotes()) do
+            local n = o.Name:lower()
+            if n:find("revive", 1, true) or n:find("resurrect", 1, true) then
+                table.insert(remotesRevivir, o)
+            end
+        end
+    end
+    for _, remote in ipairs(remotesRevivir) do
+        if remote:IsA("RemoteEvent") then
+            pcall(function() remote:FireServer(player) end)
+            task.wait(0.4)
+            local _, _, muerto = estadoJugador(player)
+            if not muerto then return true end
+            pcall(function() remote:FireServer(player.Character) end)
+            task.wait(0.4)
+            local _, _, sigue = estadoJugador(player)
+            if not sigue then return true end
+        end
+    end
+    return false
+end
+
+local function esperarReviva(player, segundos)
+    local limite = os.clock() + segundos
+    while os.clock() < limite do
+        local _, _, muerto = estadoJugador(player)
+        if not muerto then return true end
+        task.wait(0.15)
+    end
+    local _, _, muerto = estadoJugador(player)
+    return not muerto
+end
+
+local function revivirUno(player)
+    local char, _, muerto = estadoJugador(player)
+    if not muerto then return true end
+    if intentarRemoteRevivir(player) then return true end
+    if player == lp then return false end
+    local r = hrp()
+    if not r or not char then return false end
+    if not equiparMedicina() then return false end
+    local cuerpo = char:FindFirstChild("HumanoidRootPart")
+        or char:FindFirstChildOfClass("BasePart")
+    if not cuerpo then return false end
+    local destino = cuerpo.Position + Vector3.new(2.5, 2, 0)
+    r.CFrame = CFrame.lookAt(destino, cuerpo.Position)
+    r.AssemblyLinearVelocity = Vector3.zero
+    task.wait(0.35)
+    equiparMedicina()
+    local prompt = promptDe(char, { "reviv", "heal", "curar" })
+    if dispararPrompt(prompt) and esperarReviva(player, 1.2) then
+        return true
+    end
+    -- Mantener E junto al cuerpo, como se hace a mano
+    if VIM then
+        pcall(function()
+            VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+        end)
+        local ok = esperarReviva(player, 4)
+        pcall(function()
+            VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+        end)
+        if ok then return true end
+    end
+    if prompt and dispararPrompt(prompt) then
+        return esperarReviva(player, 1.5)
+    end
+    return false
+end
+
+local function revivirTodos(manual)
+    if reviviendo then
+        if manual then nota("Ya estoy reviviendo.") end
+        return
+    end
+    local muertos = muertosDelServidor()
+    local _, _, yoMuerto = estadoJugador(lp)
+    if #muertos == 0 and not yoMuerto then
+        if manual then nota("Nadie muerto en el servidor.") end
+        return
+    end
+    reviviendo = true
+    task.spawn(function()
+        local ok, err = pcall(function()
+            if yoMuerto then intentarRemoteRevivir(lp) end
+            local r = hrp()
+            local vuelta = r and r.CFrame
+            if #muertos > 0 then
+                nota("Reviviendo a " .. #muertos .. " del servidor...")
+                asegurarMedicina(#muertos)
+            end
+            local revividos = 0
+            for _, player in ipairs(muertos) do
+                if not gui.Parent then break end
+                if revivirUno(player) then revividos = revividos + 1 end
+            end
+            local r2 = hrp()
+            if r2 and vuelta then
+                r2.CFrame = vuelta
+                r2.AssemblyLinearVelocity = Vector3.zero
+            end
+            if #muertos > 0 then
+                if revividos == #muertos then
+                    nota("Revividos todos: " .. revividos .. " de " .. #muertos .. ".")
+                elseif #medicinas() == 0 then
+                    nota("Revividos " .. revividos .. " de " .. #muertos
+                        .. ". Faltan vendas en el mapa.")
+                else
+                    nota("Revividos " .. revividos .. " de " .. #muertos .. ".")
+                end
+            end
+        end)
+        reviviendo = false
+        if not ok then
+            print("[VS99] error reviviendo:", err)
+            nota("Error reviviendo. Mira la consola (F9).")
+        end
+    end)
+end
+
+-- Vigilante: en cuanto alguien muere, lo revive solo
+task.spawn(function()
+    while gui.Parent do
+        task.wait(2)
+        if S.revivir and not reviviendo and not generando.activo
+            and gui.Parent then
+            if #muertosDelServidor() > 0 then
+                revivirTodos(false)
+            end
+        end
+    end
+end)
+
 --------------------------------------------------------------- VIDA (bucles)
 conectar(Run.Heartbeat, function()
     if S.god then curar() end
@@ -859,6 +1122,15 @@ conectar(bHambre.MouseButton1Click, function()
 end)
 local bJump = btnS("Salto infinito: OFF")
 conectar(bJump.MouseButton1Click, function() toggle("Salto infinito", "infJmp", bJump) end)
+
+secS("Revivir a todos los del servidor")
+local bRevivirAuto = btnS("Revivir si mueren: ON")
+pintar(bRevivirAuto, true)
+conectar(bRevivirAuto.MouseButton1Click, function()
+    toggle("Revivir si mueren", "revivir", bRevivirAuto)
+end)
+local bRevivirAhora = btnS("Revivir a todos ahora", 32)
+conectar(bRevivirAhora.MouseButton1Click, function() revivirTodos(true) end)
 
 secS("Velocidad")
 local bSpeed = btnS("Velocidad: 16")
@@ -991,9 +1263,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v14 · borré " .. clonesBorrados
+    nota("v15 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v14 · ítems reales, sin límite y rápido. Escribe la cantidad y toca el ítem.")
+    nota("v15 · ítems reales sin límite y revivo a todos si mueren.")
 end
-print("[VS99] v14 cargado")
+print("[VS99] v15 cargado")
