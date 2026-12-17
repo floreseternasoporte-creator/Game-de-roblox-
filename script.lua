@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v38 · Delta
+--  VENICE SHOP · 99 NITF · v39 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v38"; title.Parent = main
+title.Text = "VENICE SHOP v39"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -2146,16 +2146,36 @@ local function activarEvento(nombreOffering, nombreEvento)
                 break
             end
         end
-        task.wait(0.6)
-        -- Pulsar tu ofrenda real en la caja
+        -- Usar la UI oficial del juego: su Caja de Objetos
         local pulsada = false
         local guiJugador = lp:FindFirstChild("PlayerGui")
-        if guiJugador then
+        for intento = 1, 3 do
+            if pulsada or not guiJugador then break end
+            for _, o in ipairs(guiJugador:GetChildren()) do
+                if o:IsA("ScreenGui") then
+                    registrar("UI del juego: " .. o.Name)
+                    local n = o.Name:lower()
+                    if n:find("supply", 1, true)
+                        or n:find("offering", 1, true)
+                        or n:find("crate", 1, true)
+                        or n:find("item", 1, true) then
+                        pcall(function() o.Enabled = true end)
+                    end
+                end
+            end
             for _, o in ipairs(guiJugador:GetDescendants()) do
                 local texto = ""
                 pcall(function() texto = o.Text or "" end)
-                if (o:IsA("GuiButton") or o:IsA("TextButton"))
-                    and texto:lower():find(nombreOffering:lower(), 1, true) then
+                local nombre = (o.Name or ""):lower()
+                local busca = nombreOffering:lower()
+                if (o:IsA("GuiButton") or o:IsA("TextButton")
+                    or o:IsA("ImageButton"))
+                    and (texto:lower():find(busca, 1, true)
+                        or nombre:find(busca, 1, true)) then
+                    local pantalla = o:FindFirstAncestorOfClass("ScreenGui")
+                    if pantalla then
+                        pcall(function() pantalla.Enabled = true end)
+                    end
                     if firesignal then
                         pcall(function()
                             firesignal(o.MouseButton1Click)
@@ -2163,9 +2183,12 @@ local function activarEvento(nombreOffering, nombreEvento)
                     end
                     pcall(function() o:Activate() end)
                     pulsada = true
+                    registrar("Ofrenda pulsada en la UI oficial: "
+                        .. nombreOffering)
                     break
                 end
             end
+            if not pulsada then task.wait(0.8) end
         end
         if pulsada then
             nota(nombreOffering .. " elegida. Colócala en la fogata y "
@@ -2426,9 +2449,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v38 · borré " .. clonesBorrados
+    nota("v39 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v38 · anuncio admin con letras para todos.")
+    nota("v39 · eventos con la UI oficial del juego.")
 end
-print("[VS99] v38 cargado")
+print("[VS99] v39 cargado")
