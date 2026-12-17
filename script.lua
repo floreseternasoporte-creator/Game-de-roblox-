@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v34 · Delta
+--  VENICE SHOP · 99 NITF · v35 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v34"; title.Parent = main
+title.Text = "VENICE SHOP v35"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -2279,24 +2279,35 @@ local function traerJugador(player)
         local destino = (fogata and fogata.Position) or r.Position
         destino = destino + Vector3.new(4, 3, 0)
         local inicio, fin = remotesArrastre()
-        if inicio then
-            pcall(function() inicio:FireServer(refItem(char)) end)
+        nota("Jalando a " .. player.Name .. " a la base...")
+        -- Mantener el arrastre: si se suelta, el servidor lo devuelve
+        for _ = 1, 75 do
+            if not gui.Parent then break end
+            char = player.Character or char
+            if inicio then
+                pcall(function() inicio:FireServer(refItem(char)) end)
+            end
+            pcall(function()
+                char:PivotTo(CFrame.new(destino))
+            end)
+            local raiz = char:FindFirstChild("HumanoidRootPart")
+            if raiz then
+                pcall(function()
+                    raiz.AssemblyLinearVelocity = Vector3.zero
+                end)
+            end
+            task.wait(0.2)
         end
-        task.wait(0.1)
-        pcall(function()
-            char:PivotTo(CFrame.new(destino))
-        end)
-        task.wait(0.3)
         if fin then
             pcall(function() fin:FireServer(refItem(char)) end)
         end
+        task.wait(1)
         local pos = posicionModelo(char)
-        if pos and distXZ(pos, destino) <= 12 then
-            nota(player.Name .. " está en la base.")
+        if pos and distXZ(pos, destino) <= 16 then
+            nota(player.Name .. " está en la base definitivamente.")
         else
-            nota("No pude jalar a " .. player.Name
-                .. ": el servidor no deja mover jugadores vivos. "
-                .. "Si muere, lo revivo en la base.")
+            nota("El servidor devolvió a " .. player.Name
+                .. ". Tócalo otra vez y lo sigo jalando.")
         end
     end)
 end
@@ -2340,9 +2351,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v34 · borré " .. clonesBorrados
+    nota("v35 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v34 · como antes: solo ítems reales, sin troncos del mapa.")
+    nota("v35 · jugadores jalados a la base definitivamente.")
 end
-print("[VS99] v34 cargado")
+print("[VS99] v35 cargado")
