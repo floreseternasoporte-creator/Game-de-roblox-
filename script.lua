@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v20 · Delta
+--  VENICE SHOP · 99 NITF · v21 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v20"; title.Parent = main
+title.Text = "VENICE SHOP v21"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -647,12 +647,12 @@ local promptDe, dispararPrompt
 local abrirCofresCargados, generarSegunTipo
 
 -- Abrir cofres ya cargados disparando su prompt desde donde estas
-abrirCofresCargados = function()
+abrirCofresCargados = function(forzar)
     local abiertos = 0
     for _, o in ipairs(workspace:GetDescendants()) do
         if (o:IsA("Model") or o:IsA("BasePart"))
             and o.Name:lower():find("chest", 1, true)
-            and not o:GetAttribute("VS99Abierto") then
+            and (forzar or not o:GetAttribute("VS99Abierto")) then
             o:SetAttribute("VS99Abierto", true)
             if dispararPrompt(promptDe(o, { "open", "abrir" })) then
                 abiertos = abiertos + 1
@@ -856,6 +856,54 @@ generarSegunTipo = function(def, faltan)
             end
         end
         task.wait(0.4)
+    else
+        -- Armas, vendas, municion, hierro...: cofres en bucle,
+        -- enemigos que sueltan botin al morir y crafteo del juego
+        abrirCofresCargados(true)
+        local herramienta = equiparHerramienta(
+            { "Axe", "Chainsaw", "Revolver", "Rifle", "Shotgun" })
+        local enemigos = modelosCerca(
+            { "Cultist", "Alien", "Wolf", "Bear", "Alpha" }, 400)
+        for _, enemigo in ipairs(enemigos) do
+            if generando.cancelar or not gui.Parent then break end
+            local hum = enemigo.modelo:FindFirstChildOfClass("Humanoid")
+            if herramienta and (not hum or hum.Health > 0) then
+                for _ = 1, 10 do
+                    if hum and hum.Health <= 0 then break end
+                    if not enemigo.modelo.Parent then break end
+                    danar(enemigo.modelo, herramienta)
+                    task.wait(0.15)
+                end
+            end
+        end
+        -- Craftear con el remote del juego si existe
+        for _, o in ipairs(todosRemotes()) do
+            local n = o.Name:lower()
+            if n:find("craft", 1, true) then
+                for _, nombre in ipairs(def.p) do
+                    pcall(function() o:FireServer(nombre) end)
+                    pcall(function() o:InvokeServer(nombre) end)
+                end
+            end
+        end
+        -- Comprar/craftear desde la interfaz si esta abierta
+        local guiJugador = lp:FindFirstChild("PlayerGui")
+        if guiJugador then
+            for _, o in ipairs(guiJugador:GetDescendants()) do
+                local texto = ""
+                pcall(function() texto = o.Text or "" end)
+                if o:IsA("GuiButton") and coincide(texto, def.p) then
+                    if firesignal then
+                        pcall(function()
+                            firesignal(o.MouseButton1Click)
+                        end)
+                    end
+                    pcall(function() o:Activate() end)
+                end
+            end
+        end
+        abrirCofresCargados(true)
+        task.wait(0.3)
     end
 end
 
@@ -990,7 +1038,7 @@ local function ponerEnFila(def, cantidad)
     -- madera talando y replantando brotes, carne cazando animales.
     local rondasSinProgreso = 0
     while tengo + nuevos < cantidad and not generando.cancelar and gui.Parent
-        and rondasSinProgreso < 3 do
+        and rondasSinProgreso < 10 do
         local antes = tengo + nuevos
         nota("Generando tus " .. cantidad .. " " .. def.t
             .. " en tu fogata: " .. antes .. " de " .. cantidad .. "...")
@@ -1000,7 +1048,7 @@ local function ponerEnFila(def, cantidad)
         if traer > 0 then colocar(puestosLibres(traer), pool3) end
         if tengo + nuevos <= antes then
             rondasSinProgreso = rondasSinProgreso + 1
-            abrirCofresCargados()
+            abrirCofresCargados(true)
             local pool4 = candidatos(def, excluir())
             local traer4 = math.min(cantidad - tengo - nuevos, #pool4)
             if traer4 > 0 then
@@ -1013,8 +1061,9 @@ local function ponerEnFila(def, cantidad)
     end
 
     if tengo + nuevos < cantidad and not motivo then
-        motivo = "Generé todo lo posible sin moverte y solo salieron "
-            .. (tengo + nuevos) .. " " .. def.t .. "."
+        motivo = "Sigo generando: van " .. (tengo + nuevos) .. " de "
+            .. cantidad .. " " .. def.t
+            .. ". Toca otra vez y sigo hasta completar."
     end
     return tengo + nuevos, motivo, nuevos
 end
@@ -2045,9 +2094,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v20 · borré " .. clonesBorrados
+    nota("v21 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v20 · todo al momento, en paralelo y sin bloquearte.")
+    nota("v21 · sin límites: no se rinde hasta completar tu cantidad.")
 end
-print("[VS99] v20 cargado")
+print("[VS99] v21 cargado")
