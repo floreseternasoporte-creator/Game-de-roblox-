@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v24 · Delta
+--  VENICE SHOP · 99 NITF · v25 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v24"; title.Parent = main
+title.Text = "VENICE SHOP v25"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -1215,12 +1215,26 @@ pcall(function() VIM = game:GetService("VirtualInputManager") end)
 local function estadoJugador(player)
     local char = player and player.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if not hum then return nil, nil, false end
-    local muerto = hum.Health <= 0
-        or player:GetAttribute("Dead") == true
-        or player:GetAttribute("Downed") == true
-        or char:GetAttribute("Dead") == true
-        or char:GetAttribute("Downed") == true
+    local function atributo(raiz, nombre)
+        return raiz and raiz:GetAttribute(nombre) == true
+    end
+    local muerto = false
+    if hum and hum.Health <= 0 then muerto = true end
+    for _, nombre in ipairs({ "Dead", "Downed", "Knocked", "IsDead" }) do
+        if atributo(player, nombre) or atributo(char, nombre) then
+            muerto = true
+        end
+    end
+    if not char and player then
+        -- El cuerpo caido puede vivir fuera de player.Character
+        local personajes = workspace:FindFirstChild("Characters")
+        local cuerpo = personajes and personajes:FindFirstChild(player.Name)
+        if cuerpo then
+            char = cuerpo
+            hum = char:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health <= 0 then muerto = true end
+        end
+    end
     return char, hum, muerto
 end
 
@@ -1247,12 +1261,13 @@ local function medicinas()
     local function barrer(raiz)
         if not raiz then return end
         for _, o in ipairs(raiz:GetChildren()) do
-            if o:IsA("Tool") and esMedicina(o.Name) then
+            if esMedicina(o.Name or "") then
                 table.insert(out, o)
             end
         end
     end
     barrer(lp.Character)
+    barrer(lp:FindFirstChild("Inventory"))
     barrer(lp:FindFirstChild("Backpack"))
     return out
 end
@@ -1311,17 +1326,10 @@ local function asegurarMedicina(cuantas)
 end
 
 local function equiparMedicina()
+    local tool = equiparHerramienta({ "Bandage", "MedKit", "Med Kit" })
+    if tool then return tool end
     local lista = medicinas()
-    if #lista == 0 then return nil end
-    local tool = lista[1]
-    if tool.Parent ~= lp.Character then
-        local hum = lp.Character
-            and lp.Character:FindFirstChildOfClass("Humanoid")
-        local ok = hum and pcall(function() hum:EquipTool(tool) end)
-        if not ok then pcall(function() tool.Parent = lp.Character end) end
-        task.wait(0.25)
-    end
-    return tool
+    return lista[1]
 end
 
 -- Revivir real: venda o botiquin en la mano y el prompt del juego.
@@ -1358,22 +1366,46 @@ local function revivirUno(player)
     task.wait(0.35)
     equiparMedicina()
     local prompt = promptDe(char, { "reviv", "heal", "curar" })
-    if dispararPrompt(prompt) and esperarReviva(player, 1.2) then
-        return true
-    end
-    -- Mantener E junto al cuerpo, como se hace a mano
-    if VIM then
-        pcall(function()
-            VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-        end)
-        local ok = esperarReviva(player, 4)
-        pcall(function()
-            VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-        end)
-        if ok then return true end
-    end
-    if prompt and dispararPrompt(prompt) then
-        return esperarReviva(player, 1.5)
+    -- Mantener la interaccion hasta que reviva: un toque no basta
+    for intento = 1, 3 do
+        if prompt then
+            pcall(function() prompt:InputHoldBegin() end)
+            if VIM then
+                pcall(function()
+                    VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                end)
+            end
+            local limite = os.clock() + 6
+            while os.clock() < limite do
+                local _, _, sigue = estadoJugador(player)
+                if not sigue then break end
+                task.wait(0.15)
+            end
+            if VIM then
+                pcall(function()
+                    VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                end)
+            end
+            pcall(function() prompt:InputHoldEnd() end)
+            local _, _, sigue = estadoJugador(player)
+            if not sigue then return true end
+            dispararPrompt(prompt)
+            if esperarReviva(player, 1.5) then return true end
+        else
+            if VIM then
+                pcall(function()
+                    VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                end)
+                local ok = esperarReviva(player, 6)
+                pcall(function()
+                    VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                end)
+                if ok then return true end
+            end
+            break
+        end
+        equiparMedicina()
+        task.wait(0.3)
     end
     return false
 end
@@ -1431,10 +1463,10 @@ end
 -- Vigilante: en cuanto alguien muere, lo revive solo
 task.spawn(function()
     while gui.Parent do
-        task.wait(2)
-        if S.revivir and not reviviendo and not defendiendo and not generando.activo
-            and gui.Parent then
+        task.wait(1)
+        if S.revivir and not reviviendo and gui.Parent then
             if #muertosDelServidor() > 0 then
+                generando.cancelar = true
                 revivirTodos(false)
             end
         end
@@ -2037,9 +2069,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v24 · borré " .. clonesBorrados
+    nota("v25 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v24 · todo real: cero fake, cero remotes adivinados.")
+    nota("v25 · revivir arreglado: venda de tu Inventory y prompt mantenido.")
 end
-print("[VS99] v24 cargado")
+print("[VS99] v25 cargado")
