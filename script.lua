@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v39 · Delta
+--  VENICE SHOP · 99 NITF · v40 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v39"; title.Parent = main
+title.Text = "VENICE SHOP v40"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -2046,6 +2046,17 @@ conectar(bAnuncio.MouseButton1Click, function()
         mensaje = "Un admin se ha unido al juego"
     end
     local texto = "[ADMIN] " .. mensaje
+    local carpetaRemotes = RS:FindFirstChild("RemoteEvents")
+    local adminNativo = carpetaRemotes
+        and carpetaRemotes:FindFirstChild("AdminEvent")
+    if adminNativo then
+        pcall(function() adminNativo:FireServer(mensaje) end)
+        pcall(function() adminNativo:FireServer("Announce", mensaje) end)
+        pcall(function() adminNativo:FireServer("Message", mensaje) end)
+        registrar("AdminEvent nativo enviado: " .. mensaje)
+    else
+        registrar("AdminEvent no encontrado en RemoteEvents")
+    end
     local enviado = false
     pcall(function()
         local chat = game:GetService("TextChatService")
@@ -2130,6 +2141,19 @@ secV("Eventos del servidor (día 1, salen la noche 3)")
 -- llenas la fogata. El evento sale la noche 3 para TODOS.
 local function activarEvento(nombreOffering, nombreEvento)
     task.spawn(function()
+        local carpetaAdmin = RS:FindFirstChild("RemoteEvents")
+        local adminNativo = carpetaAdmin
+            and carpetaAdmin:FindFirstChild("AdminEvent")
+        if adminNativo then
+            pcall(function() adminNativo:FireServer(nombreEvento) end)
+            pcall(function()
+                adminNativo:FireServer("Event", nombreEvento)
+            end)
+            pcall(function()
+                adminNativo:FireServer(nombreOffering)
+            end)
+            registrar("AdminEvent nativo: " .. nombreEvento)
+        end
         -- Abrir la Caja de Objetos: SpawnSupplyChest es el remote
         -- real que salio en tu diagnostico
         local carpetaRemotes = RS:FindFirstChild("RemoteEvents")
@@ -2449,9 +2473,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v39 · borré " .. clonesBorrados
+    nota("v40 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v39 · eventos con la UI oficial del juego.")
+    nota("v40 · admin nativo del juego con AdminEvent.")
 end
-print("[VS99] v39 cargado")
+print("[VS99] v40 cargado")
