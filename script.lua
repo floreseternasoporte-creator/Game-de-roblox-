@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v31 · Delta
+--  VENICE SHOP · 99 NITF · v32 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v31"; title.Parent = main
+title.Text = "VENICE SHOP v32"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -1027,17 +1027,24 @@ generarSegunTipo = function(def, faltan)
         local herramienta = equiparHerramienta(
             { "Axe", "Chainsaw", "Revolver", "Rifle", "Shotgun" })
         local enemigos = modelosCerca(
-            { "Cultist", "Alien", "Wolf", "Bear", "Alpha" }, 400)
-        for _, enemigo in ipairs(enemigos) do
-            if generando.cancelar or not gui.Parent then break end
-            local hum = enemigo.modelo:FindFirstChildOfClass("Humanoid")
-            if herramienta and (not hum or hum.Health > 0) then
-                for _ = 1, 10 do
-                    if hum and hum.Health <= 0 then break end
-                    if not enemigo.modelo.Parent then break end
-                    danar(enemigo.modelo, herramienta)
-                    task.wait(0.15)
+            { "Cultist", "Alien", "Wolf", "Bear", "Alpha" }, 600)
+        registrar(def.t .. ": enemigos cargados " .. #enemigos .. ".")
+        if herramienta then
+            for _ = 1, 12 do
+                if generando.cancelar or not gui.Parent then break end
+                local vivos = 0
+                for _, enemigo in ipairs(enemigos) do
+                    local hum = enemigo.modelo:FindFirstChildOfClass("Humanoid")
+                    if enemigo.modelo.Parent
+                        and (not hum or hum.Health > 0) then
+                        vivos = vivos + 1
+                        task.spawn(function()
+                            danar(enemigo.modelo, herramienta)
+                        end)
+                    end
                 end
+                if vivos == 0 then break end
+                task.wait(0.2)
             end
         end
         abrirCofresCargados(true)
@@ -2284,9 +2291,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v31 · borré " .. clonesBorrados
+    nota("v32 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v31 · bayas, uvas, pastel y pescado con fuente real.")
+    nota("v32 · enemigos en paralelo, botín más rápido.")
 end
-print("[VS99] v31 cargado")
+print("[VS99] v32 cargado")
