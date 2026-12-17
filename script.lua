@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v36 · Delta
+--  VENICE SHOP · 99 NITF · v37 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v36"; title.Parent = main
+title.Text = "VENICE SHOP v37"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -2033,7 +2033,56 @@ conectar(UIS.JumpRequest, function()
 end)
 
 --------------------------------------------------------------- PESTANA SERVER
-local secV, btnV = crearPestana("Server")
+local secV, btnV, cajaV = crearPestana("Server")
+secV("Anuncio de administrador")
+local cajaAnuncio = cajaV("Mensaje", "Un admin se ha unido al juego")
+local bAnuncio = btnV("Anunciar como administrador", 36)
+conectar(bAnuncio.MouseButton1Click, function()
+    local mensaje = cajaAnuncio.Text
+    if not mensaje or mensaje == "" then
+        mensaje = "Un admin se ha unido al juego"
+    end
+    local texto = "[ADMIN] " .. mensaje
+    local enviado = false
+    pcall(function()
+        local chat = game:GetService("TextChatService")
+        local canal = chat.TextChannels:FindFirstChild("RBXGeneral")
+        if canal then
+            canal:SendAsync(texto)
+            enviado = true
+        end
+    end)
+    if not enviado then
+        pcall(function()
+            local remoto = RS:WaitForChild("DefaultChatSystemChatEvents", 2)
+                :WaitForChild("SayMessageRequest", 2)
+            remoto:FireServer(texto, "All")
+            enviado = true
+        end)
+    end
+    -- Cartel grande en tu pantalla
+    local cartel = Instance.new("TextLabel")
+    cartel.Name = "VS99Admin"
+    cartel.Size = UDim2.new(0.9, 0, 0, 70)
+    cartel.Position = UDim2.new(0.05, 0, 0.08, 0)
+    cartel.BackgroundColor3 = Color3.fromRGB(15, 15, 25)
+    cartel.BackgroundTransparency = 0.15
+    cartel.TextColor3 = Color3.fromRGB(255, 210, 80)
+    cartel.Font = Enum.Font.GothamBold
+    cartel.TextSize = 22
+    cartel.TextWrapped = true
+    cartel.Text = texto
+    cartel.Parent = gui
+    task.delay(6, function()
+        if cartel.Parent then cartel:Destroy() end
+    end)
+    if enviado then
+        nota("Anuncio enviado al chat de todos: " .. mensaje)
+    else
+        nota("Cartel mostrado. El chat no aceptó el anuncio.")
+    end
+    registrar("Anuncio admin: " .. mensaje)
+end)
 secV("Estado")
 local bDiag = btnV("Diagnóstico remotes (F9)", 28)
 conectar(bDiag.MouseButton1Click, function()
@@ -2368,9 +2417,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v36 · borré " .. clonesBorrados
+    nota("v37 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v36 · jugadores arrastrados paso a paso, visible para todos.")
+    nota("v37 · anuncio de administrador en Server.")
 end
-print("[VS99] v36 cargado")
+print("[VS99] v37 cargado")
