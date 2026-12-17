@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v21 · Delta
+--  VENICE SHOP · 99 NITF · v22 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v21"; title.Parent = main
+title.Text = "VENICE SHOP v22"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -648,18 +648,41 @@ local abrirCofresCargados, generarSegunTipo
 
 -- Abrir cofres ya cargados disparando su prompt desde donde estas
 abrirCofresCargados = function(forzar)
+    -- Cofre que no suelta botin (bloqueado: arbol madre, cueva de
+    -- ranas...) queda marcado y NO se vuelve a tocar: nada de
+    -- llenar la pantalla de mensajes rojos. Solo se reabren los
+    -- cofres que ya soltaron botin alguna vez.
+    local r = hrp()
+    local carpeta = carpetaItems()
+    local function totalItems()
+        return carpeta and #carpeta:GetChildren() or 0
+    end
     local abiertos = 0
     for _, o in ipairs(workspace:GetDescendants()) do
+        if generando.cancelar then break end
         if (o:IsA("Model") or o:IsA("BasePart"))
             and o.Name:lower():find("chest", 1, true)
-            and (forzar or not o:GetAttribute("VS99Abierto")) then
-            o:SetAttribute("VS99Abierto", true)
-            if dispararPrompt(promptDe(o, { "open", "abrir" })) then
-                abiertos = abiertos + 1
+            and not o:GetAttribute("VS99Bloqueado")
+            and (not o:GetAttribute("VS99Abierto")
+                or (forzar and o:GetAttribute("VS99Productivo"))) then
+            local pos = posicionModelo(o)
+            if not r or not pos or distXZ(pos, r.Position) <= 1500 then
+                local antes = totalItems()
+                o:SetAttribute("VS99Abierto", true)
+                if dispararPrompt(promptDe(o, { "open", "abrir" })) then
+                    abiertos = abiertos + 1
+                    task.wait(0.25)
+                    if totalItems() > antes then
+                        o:SetAttribute("VS99Productivo", true)
+                    elseif not o:GetAttribute("VS99Productivo") then
+                        o:SetAttribute("VS99Bloqueado", true)
+                    end
+                else
+                    o:SetAttribute("VS99Bloqueado", true)
+                end
             end
         end
     end
-    if abiertos > 0 then task.wait(0.3) end
     return abiertos
 end
 
@@ -1893,8 +1916,25 @@ secV("Eventos del servidor (día 1, salen la noche 3)")
 local function activarEvento(nombreFlame, nombreEvento)
     task.spawn(function()
         nota("Activando " .. nombreEvento .. ": buscando tu flame...")
-        -- 1) Remote directo si el juego lo expone con nombre claro
+        -- 1) AdminEvent, el remote de eventos del propio juego
         local intentoRemote = false
+        for _, o in ipairs(todosRemotes()) do
+            if o.Name == "AdminEvent" then
+                intentoRemote = true
+                local claves = {
+                    nombreFlame, nombreEvento,
+                    nombreFlame:gsub(" Flame", ""),
+                    nombreFlame:gsub(" Carnival Flame", ""),
+                }
+                for _, clave in ipairs(claves) do
+                    print("[VS99] AdminEvent:", clave)
+                    pcall(function() o:FireServer(clave) end)
+                    pcall(function() o:InvokeServer(clave) end)
+                    task.wait(0.15)
+                end
+            end
+        end
+        -- 2) Remote directo si el juego lo expone con nombre claro
         for _, o in ipairs(todosRemotes()) do
             local n = o.Name:lower()
             if (n:find("flame", 1, true) or n:find("modifier", 1, true)
@@ -1907,7 +1947,7 @@ local function activarEvento(nombreFlame, nombreEvento)
                 pcall(function() o:FireServer() end)
             end
         end
-        -- 2) Abrir la Supply Crate si ya esta colocada
+        -- 3) Abrir la Supply Crate si ya esta colocada
         for _, o in ipairs(workspace:GetDescendants()) do
             if (o:IsA("Model") or o:IsA("BasePart"))
                 and o.Name:lower():find("supply", 1, true) then
@@ -1916,7 +1956,7 @@ local function activarEvento(nombreFlame, nombreEvento)
             end
         end
         task.wait(0.8)
-        -- 3) Pulsar el boton de la flame en la interfaz del juego
+        -- 4) Pulsar el boton de la flame en la interfaz del juego
         local pulsado = false
         local guiJugador = lp:FindFirstChild("PlayerGui")
         if guiJugador then
@@ -2094,9 +2134,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v21 · borré " .. clonesBorrados
+    nota("v22 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v21 · sin límites: no se rinde hasta completar tu cantidad.")
+    nota("v22 · sin spam de cofres bloqueados y AdminEvent en Server.")
 end
-print("[VS99] v21 cargado")
+print("[VS99] v22 cargado")
