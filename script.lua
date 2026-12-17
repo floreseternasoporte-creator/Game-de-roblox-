@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v22 · Delta
+--  VENICE SHOP · 99 NITF · v23 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v22"; title.Parent = main
+title.Text = "VENICE SHOP v23"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -171,15 +171,17 @@ blay.FillDirection = Enum.FillDirection.Horizontal
 blay.Padding = UDim.new(0, 3)
 
 local area = Instance.new("Frame")
-area.Size = UDim2.new(1, -10, 1, -80); area.Position = UDim2.fromOffset(5, 54)
+area.Size = UDim2.new(1, -10, 1, -112); area.Position = UDim2.fromOffset(5, 54)
 area.BackgroundTransparency = 1; area.ClipsDescendants = true; area.Parent = main
 
 -- Una sola nota reutilizable (antes cada aviso creaba una etiqueta
 -- nueva y se apilaban unas encima de otras).
 local notaLabel = Instance.new("TextLabel")
-notaLabel.Size = UDim2.new(1, -16, 0, 24); notaLabel.Position = UDim2.new(0, 8, 1, -26)
-notaLabel.BackgroundTransparency = 1; notaLabel.Font = Enum.Font.Gotham
-notaLabel.TextSize = 10; notaLabel.TextWrapped = true
+notaLabel.Size = UDim2.new(1, -16, 0, 52); notaLabel.Position = UDim2.new(0, 8, 1, -54)
+notaLabel.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+notaLabel.BackgroundTransparency = 0.15; notaLabel.Font = Enum.Font.Gotham
+notaLabel.TextSize = 11; notaLabel.TextWrapped = true
+notaLabel.TextYAlignment = Enum.TextYAlignment.Center
 notaLabel.TextColor3 = Color3.fromRGB(165, 165, 175)
 notaLabel.Visible = false; notaLabel.Parent = main
 local notaToken = 0
@@ -189,7 +191,7 @@ local function nota(t)
     local mi = notaToken
     notaLabel.Text = t
     notaLabel.Visible = true
-    task.delay(4, function()
+    task.delay(7, function()
         if notaToken == mi and notaLabel.Parent then notaLabel.Visible = false end
     end)
 end
@@ -658,23 +660,35 @@ abrirCofresCargados = function(forzar)
         return carpeta and #carpeta:GetChildren() or 0
     end
     local abiertos = 0
+    local promptsVistos = {}
     for _, o in ipairs(workspace:GetDescendants()) do
-        if generando.cancelar then break end
-        if (o:IsA("Model") or o:IsA("BasePart"))
-            and o.Name:lower():find("chest", 1, true)
+        if generando.cancelar or abiertos >= 4 then break end
+        local nombreBajo = (o.Name or ""):lower()
+        if o:IsA("Model")
+            and nombreBajo:find("chest", 1, true)
+            and not nombreBajo:find("frog", 1, true)
+            and not nombreBajo:find("mother", 1, true)
             and not o:GetAttribute("VS99Bloqueado")
             and (not o:GetAttribute("VS99Abierto")
                 or (forzar and o:GetAttribute("VS99Productivo"))) then
             local pos = posicionModelo(o)
-            if not r or not pos or distXZ(pos, r.Position) <= 1500 then
+            if not r or not pos or distXZ(pos, r.Position) <= 200 then
                 local antes = totalItems()
-                o:SetAttribute("VS99Abierto", true)
-                if dispararPrompt(promptDe(o, { "open", "abrir" })) then
+                local prompt = promptDe(o, { "open", "abrir" })
+                if prompt and promptsVistos[prompt] then
+                    o:SetAttribute("VS99Bloqueado", true)
+                elseif prompt then
+                    promptsVistos[prompt] = true
+                    o:SetAttribute("VS99Abierto", true)
+                    if dispararPrompt(prompt) then
                     abiertos = abiertos + 1
                     task.wait(0.25)
                     if totalItems() > antes then
                         o:SetAttribute("VS99Productivo", true)
                     elseif not o:GetAttribute("VS99Productivo") then
+                        o:SetAttribute("VS99Bloqueado", true)
+                    end
+                    else
                         o:SetAttribute("VS99Bloqueado", true)
                     end
                 else
@@ -2134,9 +2148,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v22 · borré " .. clonesBorrados
+    nota("v23 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v22 · sin spam de cofres bloqueados y AdminEvent en Server.")
+    nota("v23 · sin spam rojo, aviso completo y todo en paralelo.")
 end
-print("[VS99] v22 cargado")
+print("[VS99] v23 cargado")
