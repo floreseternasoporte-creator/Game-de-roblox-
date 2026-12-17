@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v18 · Delta
+--  VENICE SHOP · 99 NITF · v19 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -117,7 +117,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v18"; title.Parent = main
+title.Text = "VENICE SHOP v19"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -1818,6 +1818,133 @@ conectar(bPiso.MouseButton1Click, function()
     end
 end)
 
+
+secV("Eventos del servidor (día 1, salen la noche 3)")
+-- Los eventos los decide el servidor: no hay remote para activarlos
+-- al instante. La via real son las Modifier Flames el dia 1 con la
+-- fogata a medias y una Supply Crate: eliges la flame, la usas y
+-- llenas la fogata. El evento sale la noche 3 para TODOS.
+local function activarEvento(nombreFlame, nombreEvento)
+    task.spawn(function()
+        nota("Activando " .. nombreEvento .. ": buscando tu flame...")
+        -- 1) Remote directo si el juego lo expone con nombre claro
+        local intentoRemote = false
+        for _, o in ipairs(todosRemotes()) do
+            local n = o.Name:lower()
+            if (n:find("flame", 1, true) or n:find("modifier", 1, true)
+                or n:find("supply", 1, true))
+                and (n:find("use", 1, true) or n:find("apply", 1, true)
+                    or n:find("activate", 1, true) or n:find("set", 1, true)) then
+                intentoRemote = true
+                print("[VS99] probando remote de evento:", o.Name)
+                pcall(function() o:FireServer(nombreFlame) end)
+                pcall(function() o:FireServer() end)
+            end
+        end
+        -- 2) Abrir la Supply Crate si ya esta colocada
+        for _, o in ipairs(workspace:GetDescendants()) do
+            if (o:IsA("Model") or o:IsA("BasePart"))
+                and o.Name:lower():find("supply", 1, true) then
+                dispararPrompt(promptDe(o, { "open", "use", "abrir" }))
+                break
+            end
+        end
+        task.wait(0.8)
+        -- 3) Pulsar el boton de la flame en la interfaz del juego
+        local pulsado = false
+        local guiJugador = lp:FindFirstChild("PlayerGui")
+        if guiJugador then
+            for _, o in ipairs(guiJugador:GetDescendants()) do
+                local texto = ""
+                pcall(function() texto = o.Text or "" end)
+                if o:IsA("GuiButton")
+                    and texto:lower():find(nombreFlame:lower(), 1, true) then
+                    if firesignal then
+                        pcall(function()
+                            firesignal(o.MouseButton1Click)
+                        end)
+                    end
+                    pcall(function() o:Activate() end)
+                    pulsado = true
+                    break
+                end
+            end
+        end
+        if pulsado then
+            task.wait(0.5)
+            nota(nombreEvento .. " elegido. Ahora llena la fogata al "
+                .. "máximo y el evento sale la noche 3 para todos.")
+        elseif intentoRemote then
+            nota("Probé el remote de flames. Si tienes la " .. nombreFlame
+                .. " y es día 1, llena la fogata y sale la noche 3.")
+        else
+            nota("Para " .. nombreEvento .. " necesitas la " .. nombreFlame
+                .. ": día 1, fogata a medias, Supply Crate (3 madera), "
+                .. "eliges la flame y llenas la fogata. Sale la noche 3 "
+                .. "para todo el servidor.")
+        end
+    end)
+end
+for _, evento in ipairs({
+    { "Alien Flame", "Evento alienígena" },
+    { "Halloween Carnival Flame", "Evento de Halloween" },
+    { "Meteor Flame", "Lluvia de meteoros" },
+    { "Frog Flame", "Invasión de ranas" },
+}) do
+    local bEvento = btnV("Activar: " .. evento[2], 32)
+    conectar(bEvento.MouseButton1Click, function()
+        activarEvento(evento[1], evento[2])
+    end)
+end
+local bRemotesEvento = btnV("Buscar remotes de evento (F9)", 28)
+conectar(bRemotesEvento.MouseButton1Click, function()
+    local encontrados = {}
+    for _, o in ipairs(todosRemotes()) do
+        local n = o.Name:lower()
+        for _, clave in ipairs({ "flame", "event", "supply", "crate",
+            "carnival", "meteor", "alien", "modifier", "halloween" }) do
+            if n:find(clave, 1, true) then
+                table.insert(encontrados, o.Name)
+                break
+            end
+        end
+    end
+    print("===== [VS99] REMOTES DE EVENTO =====")
+    for _, nombre in ipairs(encontrados) do print(nombre) end
+    print("===== fin =====")
+    nota(#encontrados > 0
+        and ("Remotes de evento: " .. table.concat(encontrados, ", "))
+        or "No hay remotes de evento visibles en esta partida.")
+end)
+local bCaramelos = btnV("Farmear caramelos del carnaval", 32)
+conectar(bCaramelos.MouseButton1Click, function()
+    local carpetaRemotes = RS:FindFirstChild("RemoteEvents")
+    local remote = carpetaRemotes
+        and carpetaRemotes:FindFirstChild("CarnivalCompleteShootingGallery")
+    if not remote then
+        nota("El carnaval de Halloween no está activo en esta partida.")
+        return
+    end
+    local objetivo
+    for _, o in ipairs(workspace:GetDescendants()) do
+        if o.Name:lower():find("shooting", 1, true)
+            or o.Name:lower():find("gallery", 1, true)
+            or o.Name:lower():find("carnival", 1, true) then
+            objetivo = o
+            break
+        end
+    end
+    task.spawn(function()
+        for _ = 1, 60 do
+            if not gui.Parent then break end
+            pcall(function() remote:FireServer(objetivo) end)
+            task.wait(0.25)
+        end
+        nota("Farmeo de caramelos terminado.")
+    end)
+    nota("Farmeando caramelos del carnaval...")
+end)
+
 secV("Pruebas")
 local bElegir = btnV("Ítem: " .. ITEMS[1].t, 26)
 conectar(bElegir.MouseButton1Click, function()
@@ -1901,9 +2028,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v18 · borré " .. clonesBorrados
+    nota("v19 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v18 · cantidad exacta sin moverte: cofres, talar todo, hierro al molino.")
+    nota("v19 · cantidad exacta sin moverte y eventos del servidor en Server.")
 end
-print("[VS99] v18 cargado")
+print("[VS99] v19 cargado")
