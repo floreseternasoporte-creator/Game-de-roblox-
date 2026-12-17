@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v42 · Delta
+--  VENICE SHOP · 99 NITF · v43 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v42"; title.Parent = main
+title.Text = "VENICE SHOP v43"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -263,6 +263,13 @@ local function crearPestana(nombre)
         pcall(function()
             box.TextInputType = tipoTexto or Enum.TextInputType.Number
         end)
+        if tipoTexto then
+            conectar(box.Focused, function()
+                pcall(function()
+                    box.TextInputType = Enum.TextInputType.Default
+                end)
+            end)
+        end
         Instance.new("UICorner", box).CornerRadius = UDim.new(0, 7)
         local borde = Instance.new("UIStroke", box)
         borde.Color = Color3.fromRGB(60, 130, 255); borde.Thickness = 1
@@ -2039,6 +2046,16 @@ local secV, btnV, cajaV = crearPestana("Server")
 secV("Anuncio de administrador")
 local cajaAnuncio = cajaV("Mensaje", "Un admin se ha unido al juego",
     Enum.TextInputType.Default)
+for _, atajo in ipairs({
+    "Un admin se ha unido al juego",
+    "Evento en la fogata, vengan todos",
+    "Admin: diamantes en la fogata",
+}) do
+    local bAtajo = btnV(atajo, 28)
+    conectar(bAtajo.MouseButton1Click, function()
+        cajaAnuncio.Text = atajo
+    end)
+end
 local bAnuncio = btnV("Anunciar como administrador", 36)
 conectar(bAnuncio.MouseButton1Click, function()
     local mensaje = cajaAnuncio.Text
@@ -2464,9 +2481,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v42 · borré " .. clonesBorrados
+    nota("v43 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v42 · buscando remotes nativos de anuncio.")
+    nota("v43 · mensaje admin con letras y atajos.")
 end
-print("[VS99] v42 cargado")
+print("[VS99] v43 cargado")
