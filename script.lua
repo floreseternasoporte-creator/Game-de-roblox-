@@ -1,9 +1,10 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v12 · Delta
---  Sin lluvia: cantidad exacta, en fila, ya en el suelo.
---  Escribes el numero (ej. 20), tocas CARNE y salen 20 carnes
---  organizadas en fila frente a ti. Nada automatico, nada
---  ilimitado: un toque = esa cantidad, una sola vez.
+--  VENICE SHOP · 99 NITF · v13 · Delta
+--  Sin lluvia y sin clones falsos: trae items REALES del mapa
+--  (workspace.Items) con los remotes de arrastre del juego y los
+--  pone en fila frente a ti, ya en el suelo. Como son reales,
+--  se pueden comer y guardar en la tienda (saco) normal.
+--  Escribes el numero (ej. 20), tocas CARNE y llegan 20 carnes.
 --=============================================================
 
 if getgenv().VS99 then pcall(function() getgenv().VS99:Destroy() end) end
@@ -15,18 +16,20 @@ local Run     = game:GetService("RunService")
 local VU      = game:GetService("VirtualUser")
 local lp      = Players.LocalPlayer
 
-local S = { clon = false, real = true, god = true, hambre = false,
-            infJmp = false, speed = 16, cantidad = 20 }
+local S = { god = true, hambre = false, infJmp = false,
+            speed = 16, cantidad = 20 }
 local MAX_CANTIDAD = 100   -- tope por toque, nunca ilimitado
 local MAX_POR_FILA = 25    -- 20 = una fila; mas de 25 sigue en filas detras
 local ESPACIADO    = 2.5   -- studs entre item e item
 local DISTANCIA    = 6     -- studs frente a ti donde empieza la fila
 
-local plantillas, puestos = {}, {}
+-- Fila actual: que item, cuantos en total y que item ocupa cada puesto.
+-- Si comes o guardas algunos y tocas otra vez, completa solo los que faltan.
+local fila = { clave = nil, objetivo = 0, items = {} }
 local cacheDestino, cacheItems, cacheRemotes, cacheRemotesT = {}, nil, nil, 0
 local generando = { activo = false, cancelar = false }
 local conexiones = {}
-local bReal, bClonRef, cajaCantidad, actualizarEstado
+local cajaCantidad, actualizarEstado
 local botonesItems = {}
 
 local function conectar(senal, fn)
@@ -106,7 +109,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v12"; title.Parent = main
+title.Text = "VENICE SHOP v13"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -326,18 +329,21 @@ local function sueloDebajo(pos, referenciaY)
 end
 
 local ITEMS = {
-    { k = "carne", t = "CARNE", p = { "Meat", "Morsel" } },
-    { k = "zanahoria", t = "ZANAHORIA", p = { "Carrot" } },
-    { k = "uvas", t = "UVAS", p = { "Grape" } },
-    { k = "pastel", t = "PASTEL", p = { "Cake" } },
-    { k = "bayas", t = "BAYAS", p = { "Berry" } },
-    { k = "pescado", t = "PESCADO", p = { "Fish" } },
+    { k = "carne", t = "CARNE", comestible = true,
+      p = { "Morsel", "Steak", "Ribs", "Meat" } },
+    { k = "zanahoria", t = "ZANAHORIA", comestible = true, p = { "Carrot" } },
+    { k = "uvas", t = "UVAS", comestible = true, p = { "Grape" } },
+    { k = "pastel", t = "PASTEL", comestible = true, p = { "Cake" } },
+    { k = "bayas", t = "BAYAS", comestible = true, p = { "Berry", "Berries" } },
+    { k = "pescado", t = "PESCADO", comestible = true, p = { "Fish" } },
     { k = "madera", t = "MADERA", p = { "Log" } },
     { k = "carbon", t = "CARBÓN", p = { "Coal" } },
-    { k = "combustible", t = "COMBUSTIBLE", p = { "Fuel", "Oil" } },
+    { k = "combustible", t = "COMBUSTIBLE",
+      p = { "Fuel Canister", "Oil Barrel", "Biofuel", "Fuel", "Oil" } },
     { k = "vendas", t = "VENDAS", p = { "Bandage" } },
     { k = "botiquin", t = "BOTIQUÍN", p = { "MedKit", "Med Kit" } },
     { k = "municion", t = "MUNICIÓN", p = { "Ammo" } },
+
 }
 
 local function coincide(nombre, patrones)
@@ -359,18 +365,43 @@ local function distXZ(a, b)
     return (Vector2.new(a.X, a.Z) - Vector2.new(b.X, b.Z)).Magnitude
 end
 
--- Cuenta items reales cerca de un punto (sin contar mis clones locales).
-local function contarCerca(pos, radio)
+-- Items REALES de ese tipo que hay ahora en el mapa, los mas cercanos
+-- primero. En comida, lo cocinado va antes que lo crudo (listo para comer).
+-- Nunca devuelve clones de la v12 (atributo VS99): esos no se podian
+-- ni comer ni guardar, y se borran al cargar esta version.
+local function candidatos(def, excluir)
     local c = carpetaItems()
-    if not c then return 0 end
-    local n = 0
+    local r = hrp()
+    local out = {}
+    if not c then return out end
     for _, o in ipairs(c:GetChildren()) do
-        if not o:GetAttribute("VS99") then
-            local p = posicionModelo(o)
-            if p and distXZ(p, pos) <= radio then n = n + 1 end
+        if (o:IsA("Model") or o:IsA("BasePart"))
+            and coincide(o.Name, def.p)
+            and not o:GetAttribute("VS99")
+            and not (excluir and excluir[o]) then
+            local pos = posicionModelo(o)
+            if pos then
+                local cocinado = def.comestible
+                    and o.Name:lower():find("cooked", 1, true) ~= nil
+                table.insert(out, {
+                    item = o,
+                    prioridad = cocinado and 0 or 1,
+                    distancia = r and distXZ(pos, r.Position) or 0,
+                })
+            end
         end
     end
-    return n
+    table.sort(out, function(a, b)
+        if a.prioridad ~= b.prioridad then return a.prioridad < b.prioridad end
+        return a.distancia < b.distancia
+    end)
+    local items = {}
+    for _, e in ipairs(out) do table.insert(items, e.item) end
+    return items
+end
+
+local function contarEnMapa(def)
+    return #candidatos(def, nil)
 end
 
 --------------------------------------------------------------- CANTIDAD
@@ -429,322 +460,187 @@ local function todosRemotes()
     return out
 end
 
-local function filtrarRemotes(claves, limite)
-    local out = {}
-    for _, o in ipairs(todosRemotes()) do
-        if limite and #out >= limite then break end
-        local nome = o.Name:lower()
-        for _, k in ipairs(claves) do
-            if nome:find(k, 1, true) then table.insert(out, o); break end
+-- Los remotes con los que el propio juego arrastra items por el suelo.
+-- Al pedir el arrastre, el servidor te da el control fisico del item;
+-- lo mueves a su puesto y sueltas. El item sigue siendo del servidor,
+-- con su prompt vivo: comer y guardar en la tienda funcionan normal.
+local dragInicio, dragFin
+local function remotesArrastre()
+    if dragInicio and dragFin then return dragInicio, dragFin end
+    local carpeta = RS:FindFirstChild("RemoteEvents")
+    if carpeta then
+        dragInicio = carpeta:FindFirstChild("RequestStartDraggingItem")
+        dragFin = carpeta:FindFirstChild("StopDraggingItem")
+    end
+    if not (dragInicio and dragFin) then
+        for _, o in ipairs(todosRemotes()) do
+            if o.Name == "RequestStartDraggingItem" then dragInicio = o end
+            if o.Name == "StopDraggingItem" then dragFin = o end
         end
     end
-    return out
+    return dragInicio, dragFin
 end
 
-local function buscarInventario(def)
-    for _, raiz in ipairs({ lp:FindFirstChild("Inventory"),
-        lp:FindFirstChild("Backpack"), lp.Character }) do
-        if raiz then
-            for _, o in ipairs(raiz:GetChildren()) do
-                if (o:IsA("Tool") or o:IsA("Model")) and coincide(o.Name, def.p) then
-                    return o
+local function refItem(item)
+    if typeof(cloneref) == "function" then
+        local ok, ref = pcall(cloneref, item)
+        if ok and ref then return ref end
+    end
+    return item
+end
+
+-- Borra los clones falsos que dejo la v12 en esta misma sesion:
+-- eran decoracion anclada, sin prompt, imposibles de comer o guardar.
+local function limpiarClonesViejos()
+    local n = 0
+    local function barrer(raiz)
+        if not raiz then return end
+        for _, o in ipairs(raiz:GetChildren()) do
+            if (o:IsA("Model") or o:IsA("BasePart")) and o:GetAttribute("VS99") then
+                pcall(function() o:Destroy() end)
+                n = n + 1
+            end
+        end
+    end
+    barrer(carpetaItems())
+    barrer(workspace)
+    return n
+end
+
+-- Trae UN item real a un puesto de la fila y comprueba que se quedo ahi.
+local function traerItem(item, pos, frente)
+    if not item or not item.Parent then return false end
+    local inicio, fin = remotesArrastre()
+    local ref = refItem(item)
+    if inicio then pcall(function() inicio:FireServer(ref) end) end
+    task.wait(0.05)
+    local ok = pcall(function()
+        if item:IsA("BasePart") then
+            local destino = pos + Vector3.new(0, item.Size.Y / 2 + 0.05, 0)
+            local look = Vector3.new(item.CFrame.LookVector.X, 0,
+                item.CFrame.LookVector.Z)
+            if look.Magnitude < 0.01 then look = frente else look = look.Unit end
+            item.CFrame = CFrame.lookAt(destino, destino + look)
+            item.AssemblyLinearVelocity = Vector3.zero
+            item.AssemblyAngularVelocity = Vector3.zero
+        else
+            local pivote = item:GetPivot()
+            local okCaja, cajaCf, cajaSize = pcall(function()
+                return item:GetBoundingBox()
+            end)
+            if not okCaja then cajaCf, cajaSize = pivote, Vector3.new(1, 1, 1) end
+            local offset = pivote.Position - cajaCf.Position
+            local look = Vector3.new(pivote.LookVector.X, 0, pivote.LookVector.Z)
+            if look.Magnitude < 0.01 then look = frente else look = look.Unit end
+            local destino = Vector3.new(pos.X + offset.X,
+                pos.Y + cajaSize.Y / 2 + offset.Y + 0.05, pos.Z + offset.Z)
+            item:PivotTo(CFrame.lookAt(destino, destino + look))
+            for _, d in ipairs(item:GetDescendants()) do
+                if d:IsA("BasePart") then
+                    d.AssemblyLinearVelocity = Vector3.zero
+                    d.AssemblyAngularVelocity = Vector3.zero
+                elseif d:IsA("ProximityPrompt") then
+                    d.Enabled = true
                 end
             end
         end
-    end
-end
-
-local dropRem, dropModo, giveRem
-local buscadoDrop, buscadoGive = false, false
-local MODOS = { "inst", "nombre", "inst1", "ingles" }
-
-local function argsDe(modo, inst, def)
-    if modo == "inst" then return { inst }
-    elseif modo == "nombre" then return { inst.Name }
-    elseif modo == "inst1" then return { inst, 1 }
-    elseif modo == "ingles" then return { def.p[1] } end
-end
-
-local function dispararRem(rem, args)
-    pcall(function()
-        if rem:IsA("RemoteFunction") then rem:InvokeServer(table.unpack(args))
-        else rem:FireServer(table.unpack(args)) end
     end)
-end
-
--- Prueba remotes de soltar con UN item concreto. Ojo: si acierta,
--- ese item de prueba queda soltado donde estas parado, por eso al
--- poner en fila se le llama ya parado en el primer puesto de la fila
--- y esa prueba cuenta como el primero, no como uno extra tirado.
-local function descubrirDrop(def)
-    buscadoDrop = true
-    local r = hrp()
-    local inst = def and buscarInventario(def)
-    if not r or not inst then
-        if actualizarEstado then actualizarEstado() end
-        return false
-    end
-    local rems = filtrarRemotes({ "drop", "soltar", "tirar", "place", "colocar", "discard" }, 12)
-    if #rems == 0 then rems = filtrarRemotes({ "item" }, 12) end
-    for _, rem in ipairs(rems) do
-        for _, modo in ipairs(MODOS) do
-            if generando.cancelar or not gui.Parent then return false end
-            local antes = contarCerca(r.Position, 10)
-            dispararRem(rem, argsDe(modo, inst, def))
-            task.wait(0.15)
-            if contarCerca(r.Position, 10) > antes then
-                dropRem, dropModo = rem, modo
-                nota("DROP OK: " .. rem.Name .. " (" .. modo .. ")")
-                if actualizarEstado then actualizarEstado() end
-                return true
-            end
-            -- el item pudo consumirse en un intento fallido: rebuscar
-            inst = buscarInventario(def)
-            if not inst then
-                if actualizarEstado then actualizarEstado() end
-                return false
-            end
-        end
-    end
-    if actualizarEstado then actualizarEstado() end
-    return false
-end
-
-local function descubrirGive(def)
-    buscadoGive = true
-    if not def or buscarInventario(def) then
-        if actualizarEstado then actualizarEstado() end
-        return giveRem ~= nil
-    end
-    local rems = filtrarRemotes({ "give", "add", "obtener", "receive",
-        "grant", "craft", "recoger", "pickup" }, 12)
-    for _, rem in ipairs(rems) do
-        for _, args in ipairs({ { def.p[1] }, { def.k }, { def.t } }) do
-            if generando.cancelar or not gui.Parent then return false end
-            dispararRem(rem, args)
-            task.wait(0.15)
-            if buscarInventario(def) then
-                giveRem = rem
-                nota("GIVE OK: " .. rem.Name)
-                if actualizarEstado then actualizarEstado() end
-                return true
-            end
-        end
-    end
-    if actualizarEstado then actualizarEstado() end
-    return false
-end
-
-local function rellenar(def)
-    if buscarInventario(def) then return true end
-    if not giveRem then descubrirGive(def) end
-    if buscarInventario(def) then return true end
-    if not giveRem then return false end
-    for _, args in ipairs({ { def.p[1] }, { def.k }, { def.t } }) do
-        dispararRem(giveRem, args)
-        task.wait(0.15)
-        if buscarInventario(def) then return true end
-    end
-    return false
-end
-
-local function soltarUno(def)
-    if not dropRem then return false end
-    local inst = buscarInventario(def)
-    if not inst then return false end
-    local args = argsDe(dropModo, inst, def)
-    if not args then return false end
-    dispararRem(dropRem, args)
-    return true
+    task.wait(0.06)
+    if fin then pcall(function() fin:FireServer(ref) end) end
+    if not ok then return false end
+    task.wait(0.15)
+    if not item.Parent then return false end
+    local donde = posicionModelo(item)
+    return donde ~= nil and distXZ(donde, pos) <= 4
 end
 
 --------------------------------------------------------------- PONER EN FILA
-local function buscarPlantilla(def, raiz)
-    if plantillas[def.k] and plantillas[def.k].Parent
-        and not plantillas[def.k]:GetAttribute("VS99") then
-        return plantillas[def.k]
-    end
-    plantillas[def.k] = nil
-    for _, o in ipairs(raiz:GetChildren()) do
-        if o:IsA("Model") and coincide(o.Name, def.p) and not o:GetAttribute("VS99") then
-            plantillas[def.k] = o
-            return o
-        end
-    end
-end
-
-local function limpiarPuestos()
-    while #puestos > 300 do
-        local v = table.remove(puestos, 1)
-        pcall(function() if v then v:Destroy() end end)
-    end
-end
-
--- Modo local: clona exactamente la cantidad pedida, ya puesta en el
--- suelo en fila. No mueve items reales del mapa (antes los robaba
--- de donde estuvieran y los dejaba caer al azar).
-local function ponerLocal(def, cantidad)
+-- Trae exactamente la cantidad pedida desde el mapa a la fila.
+-- Si en el mapa hay menos, pone los que haya y lo dice: nunca rellena
+-- con clones falsos. Si ya tenias la fila y comiste/guardaste algunos,
+-- tocar otra vez completa solo los puestos que faltan.
+local function ponerEnFila(def, cantidad)
     local r = hrp()
-    if not r then return 0, "Sin personaje." end
-    local itens = carpetaItems()
-    local tpl = buscarPlantilla(def, itens or workspace)
-    if not tpl and itens then tpl = buscarPlantilla(def, workspace) end
-    if not tpl then
-        return 0, "No hay " .. def.t .. " en el mapa para copiar en modo local. "
-            .. "Acércate a uno que esté en el suelo y reintenta."
+    if not r then return 0, "Sin personaje.", 0 end
+    if not carpetaItems() then
+        return 0, "No encuentro la carpeta de ítems del mapa.", 0
+    end
+    if fila.clave ~= def.k or fila.objetivo ~= cantidad then
+        fila = { clave = def.k, objetivo = cantidad, items = {} }
     end
     local posiciones, frente = posicionesFila(r, cantidad)
-    local pivoteTpl = tpl:GetPivot()
-    local okCaja, cajaCf, cajaSize = pcall(function() return tpl:GetBoundingBox() end)
-    if not okCaja then cajaCf, cajaSize = pivoteTpl, Vector3.new(1, 1, 1) end
-    local offset = pivoteTpl.Position - cajaCf.Position
-    local look = Vector3.new(pivoteTpl.LookVector.X, 0, pivoteTpl.LookVector.Z)
-    if look.Magnitude < 0.01 then look = frente else look = look.Unit end
-    local count = 0
-    for i, pos in ipairs(posiciones) do
-        if generando.cancelar or not gui.Parent then break end
-        local ok = pcall(function()
-            local c = tpl:Clone()
-            c:SetAttribute("VS99", true)
-            for _, d in ipairs(c:GetDescendants()) do
-                if d:IsA("BasePart") then
-                    d.Anchored = true
-                    d.CanCollide = false
-                elseif d:IsA("ProximityPrompt") then
-                    d.Enabled = false
-                end
-            end
-            local destino = Vector3.new(pos.X + offset.X,
-                pos.Y + cajaSize.Y / 2 + offset.Y + 0.05, pos.Z + offset.Z)
-            c:PivotTo(CFrame.lookAt(destino, destino + look))
-            c.Parent = itens or workspace
-            table.insert(puestos, c)
-        end)
-        if ok then count = count + 1 end
-        if i % 10 == 0 then task.wait() end
-    end
-    limpiarPuestos()
-    if count < cantidad and generando.cancelar then return count, "Cancelado." end
-    return count
-end
-
--- Modo real: suelta exactamente la cantidad pedida, puesto por
--- puesto de la fila, y te devuelve a donde estabas. Si el servidor
--- deja de confirmar, para y dice cuantos salieron de verdad.
-local function ponerReal(def, cantidad)
-    local r = hrp()
-    if not r then return 0, "Sin personaje." end
-    if not buscarInventario(def) and not rellenar(def) then
-        return 0, "No tienes " .. def.t .. " y no pude rellenar el inventario."
-    end
-    local baseCF = r.CFrame
-    local posiciones, frente = posicionesFila(r, cantidad)
-    local count, inicio, motivo = 0, 1, nil
-
-    local function volver()
-        local rr = hrp()
-        if rr then
-            pcall(function()
-                rr.CFrame = baseCF
-                rr.AssemblyLinearVelocity = Vector3.zero
-                rr.AssemblyAngularVelocity = Vector3.zero
-            end)
+    local enFila, faltan = {}, {}
+    for i = 1, cantidad do
+        local item = fila.items[i]
+        if item and item.Parent == carpetaItems() then
+            enFila[item] = true
+        else
+            fila.items[i] = nil
+            table.insert(faltan, i)
         end
     end
-    local function irAPuesto(pos)
-        local rr = hrp()
-        if not rr then return false end
-        local destino = pos + Vector3.new(0, 3.2, 0)
-        pcall(function()
-            rr.CFrame = CFrame.lookAt(destino, destino + frente)
-            rr.AssemblyLinearVelocity = Vector3.zero
-            rr.AssemblyAngularVelocity = Vector3.zero
-        end)
-        return true
+    local tengo = cantidad - #faltan
+    if #faltan == 0 then
+        return tengo, "Ya tienes tus " .. cantidad .. " " .. def.t .. " en fila.", 0
     end
-
-    if not dropRem then
-        -- La prueba del remote se hace ya en el primer puesto:
-        -- si acierta, ese item ES el primero de la fila.
-        if not irAPuesto(posiciones[1]) then return 0, "Sin personaje." end
-        task.wait(0.12)
-        if not descubrirDrop(def) then
-            volver()
-            return 0, "No encontré el remote de soltar. Prueba el modo local."
-        end
-        count, inicio = 1, 2
-    end
-
-    for i = inicio, cantidad do
+    local pool = candidatos(def, enFila)
+    local nuevos, motivo = 0, nil
+    local siguiente = 1
+    for _, puesto in ipairs(faltan) do
         if generando.cancelar then motivo = "Cancelado."; break end
         if not gui.Parent then motivo = "Panel cerrado."; break end
-        if not buscarInventario(def) and not rellenar(def) then
-            motivo = "Se acabó " .. def.t .. " en el inventario."
+        local puestoOk = false
+        while siguiente <= #pool and not puestoOk do
+            local item = pool[siguiente]
+            siguiente = siguiente + 1
+            if traerItem(item, posiciones[puesto], frente) then
+                fila.items[puesto] = item
+                puestoOk = true
+                nuevos = nuevos + 1
+            end
+            if generando.cancelar then break end
+        end
+        if not puestoOk and not motivo then
+            motivo = "Solo había " .. (tengo + nuevos) .. " " .. def.t
+                .. " reales en el mapa."
             break
         end
-        local pos = posiciones[i]
-        local hayCarpeta = carpetaItems() ~= nil
-        local antes = hayCarpeta and contarCerca(pos, 8) or nil
-        if not irAPuesto(pos) then motivo = "Sin personaje."; break end
-        task.wait(0.12)
-        if not soltarUno(def) then
-            motivo = "No pude soltar " .. def.t .. "."
-            break
-        end
-        if antes ~= nil then
-            local verificado = false
-            for _ = 1, 10 do
-                task.wait(0.05)
-                if contarCerca(pos, 8) > antes then verificado = true; break end
-            end
-            if not verificado then
-                motivo = "El servidor no confirmó la puesta."
-                break
-            end
-        else
-            task.wait(0.15)
-        end
-        count = count + 1
     end
-    volver()
-    return count, motivo
+    return tengo + nuevos, motivo, nuevos
 end
 
 local function ponerItems(def)
     if generando.activo then
-        nota("Ya estoy poniendo ítems. Espera o toca CANCELAR.")
+        nota("Ya estoy trayendo ítems. Espera o toca CANCELAR.")
         return
     end
     local cantidad = S.cantidad
     generando.activo = true
     generando.cancelar = false
-    nota("Poniendo " .. cantidad .. " " .. def.t .. " en fila...")
+    nota("Trayendo " .. cantidad .. " " .. def.t .. " reales a tu fila...")
     task.spawn(function()
-        local ok, count, motivo = pcall(function()
-            if S.real then return ponerReal(def, cantidad) end
-            return ponerLocal(def, cantidad)
-        end)
+        local ok, count, motivo, nuevos = pcall(ponerEnFila, def, cantidad)
         generando.activo = false
+        if actualizarEstado then actualizarEstado() end
         if not ok then
-            print("[VS99] error poniendo " .. def.t .. ":", count)
-            nota("Error poniendo " .. def.t .. ". Mira la consola (F9).")
+            print("[VS99] error trayendo " .. def.t .. ":", count)
+            nota("Error trayendo " .. def.t .. ". Mira la consola (F9).")
             return
         end
         count = count or 0
         if count >= cantidad then
-            nota("Listo: " .. count .. " " .. def.t .. " en fila en el suelo."
-                .. (S.real and "" or " (solo tú los ves)"))
-        elseif count > 0 then
-            local resto = cantidad - count
-            local extra = ""
-            if not generando.cancelar then
-                fijarCantidad(resto, false)
-                extra = " Dejé la cantidad en " .. resto .. " para completar."
+            if nuevos and nuevos > 0 then
+                nota("Listo: " .. count .. " " .. def.t
+                    .. " reales en fila. Tócalos para comer o guárdalos en la tienda.")
+            else
+                nota(motivo or ("Ya tienes tus " .. count .. " " .. def.t .. " en fila."))
             end
-            nota("Puse " .. count .. " de " .. cantidad .. " " .. def.t .. ". "
-                .. (motivo or "") .. extra)
+        elseif count > 0 then
+            nota("Tienes " .. count .. " de " .. cantidad .. " " .. def.t .. ". "
+                .. (motivo or "")
+                .. " Toca otra vez cuando haya más y completo la fila.")
         else
-            nota(motivo or ("No salió ningún " .. def.t .. "."))
+            nota(motivo or ("No hay " .. def.t .. " reales en el mapa ahora."))
         end
     end)
 end
@@ -801,29 +697,19 @@ end)
 
 --------------------------------------------------------------- PESTANA ITEMS
 local secL, btnL, cajaL, filaL = crearPestana("Items")
-local estado = secL("drop: sin buscar · give: sin buscar")
+local estado = secL("arrastre: --")
 actualizarEstado = function()
-    estado.Text = "DROP: " .. (dropRem and "OK" or (buscadoDrop and "NO" or "sin buscar"))
-        .. " · GIVE: " .. (giveRem and "OK" or (buscadoGive and "NO" or "sin buscar"))
-    estado.TextColor3 = dropRem and Color3.fromRGB(80, 200, 120)
+    local inicio, fin = remotesArrastre()
+    local ok = inicio ~= nil and fin ~= nil
+    estado.Text = "ARRASTRE DEL JUEGO: " .. (ok and "OK" or "NO ENCONTRADO")
+    estado.TextColor3 = ok and Color3.fromRGB(80, 200, 120)
         or Color3.fromRGB(200, 90, 90)
 end
-
-local function pintarModos()
-    pintar(bReal, S.real)
-    bReal.Text = "MODO REAL (todos ven): " .. (S.real and "ON" or "OFF")
-    pintar(bClonRef, S.clon)
-    bClonRef.Text = "Modo local (solo tú): " .. (S.clon and "ON" or "OFF")
-end
-
-bReal = btnL("MODO REAL (todos ven): ON", 34)
-bClonRef = btnL("Modo local (solo tú): OFF", 26)
-pintarModos()
-conectar(bReal.MouseButton1Click, function()
-    S.real = true; S.clon = false; pintarModos()
-end)
-conectar(bClonRef.MouseButton1Click, function()
-    S.clon = true; S.real = false; pintarModos()
+local aviso = btnL("Ítems REALES del mapa: se pueden comer y guardar en la tienda", 36)
+pintar(aviso, true)
+conectar(aviso.MouseButton1Click, function()
+    nota("Traigo ítems reales del mapa a tu fila. Como son del servidor, "
+        .. "puedes comerlos y guardarlos en la tienda normal.")
 end)
 
 secL("Cantidad exacta por toque")
@@ -831,7 +717,7 @@ cajaCantidad = cajaL("Cantidad", tostring(S.cantidad))
 conectar(cajaCantidad.FocusLost, function() fijarCantidad(cajaCantidad.Text, true) end)
 filaL({ "1", "5", "10", "20", "50" }, function(et) fijarCantidad(et, true) end)
 
-secL("Toca y salen en fila frente a ti")
+secL("Toca y llegan en fila frente a ti")
 for _, def in ipairs(ITEMS) do
     local b = btnL("PONER " .. S.cantidad .. " " .. def.t)
     botonesItems[def.k] = { boton = b, titulo = def.t }
@@ -847,16 +733,10 @@ conectar(bCancelar.MouseButton1Click, function()
         nota("No estoy poniendo nada.")
     end
 end)
-local bBorrar = btnL("Borrar los que puse en local", 28)
-conectar(bBorrar.MouseButton1Click, function()
-    local n = 0
-    for _, o in ipairs(puestos) do
-        pcall(function() o:Destroy() end)
-        n = n + 1
-    end
-    puestos = {}
-    nota(n > 0 and ("Borrados " .. n .. " locales.")
-        or "No hay ítems locales puestos. Los reales se recogen a mano.")
+local bOlvidar = btnL("Olvidar fila actual (traer de cero)", 28)
+conectar(bOlvidar.MouseButton1Click, function()
+    fila = { clave = nil, objetivo = 0, items = {} }
+    nota("Fila olvidada. El próximo toque trae ítems nuevos.")
 end)
 
 --------------------------------------------------------------- PESTANA VIDA
@@ -916,36 +796,16 @@ conectar(bDiag.MouseButton1Click, function()
     print("===== fin =====")
     nota("Lista impresa en la consola (F9).")
 end)
-local bDrop = btnV("Buscar remote de DROP (suelta 1)", 28)
-conectar(bDrop.MouseButton1Click, function()
-    if generando.activo then nota("Espera a que termine lo que estoy poniendo.") return end
-    local def
-    for _, d in ipairs(ITEMS) do
-        if buscarInventario(d) then def = d; break end
-    end
-    if not def then
-        nota("Ten un ítem en el inventario para probar el drop.")
-        return
-    end
-    nota("Probando drop con " .. def.t .. " (suelta 1 aquí)...")
-    task.spawn(function()
-        local ok = descubrirDrop(def)
-        nota(ok and "DROP encontrado." or "No encontré el remote de drop.")
-    end)
-end)
 local idxPrueba = 1
-local bGive = btnV("Buscar remote de GIVE", 28)
-conectar(bGive.MouseButton1Click, function()
-    local def = ITEMS[idxPrueba]
-    if buscarInventario(def) then
-        nota("Ya tienes " .. def.t .. ". Elige abajo un ítem que no tengas.")
-        return
+local bArrastre = btnV("Comprobar remotes de arrastre", 28)
+conectar(bArrastre.MouseButton1Click, function()
+    local inicio, fin = remotesArrastre()
+    actualizarEstado()
+    if inicio and fin then
+        nota("Arrastre OK: " .. inicio.Name .. " + " .. fin.Name)
+    else
+        nota("No encontré los remotes de arrastre del juego.")
     end
-    nota("Probando give de " .. def.t .. "...")
-    task.spawn(function()
-        local ok = descubrirGive(def)
-        nota(ok and "GIVE encontrado." or "No encontré el remote de give.")
-    end)
 end)
 local bPiso = btnV("Comprobar piso debajo de mí", 28)
 conectar(bPiso.MouseButton1Click, function()
@@ -954,7 +814,7 @@ conectar(bPiso.MouseButton1Click, function()
     if p then
         nota("Piso a " .. math.floor(r.Position.Y - p.Y) .. " studs · " .. tostring(mat))
     else
-        nota("NO hay piso debajo: aquí se pierden los items.")
+        nota("NO hay piso debajo: aquí se pierden los ítems.")
     end
 end)
 
@@ -964,49 +824,35 @@ conectar(bElegir.MouseButton1Click, function()
     idxPrueba = (idxPrueba % #ITEMS) + 1
     bElegir.Text = "Ítem: " .. ITEMS[idxPrueba].t
 end)
-local bProbar = btnV("Soltar 1 aquí y revisar agarre", 32)
-conectar(bProbar.MouseButton1Click, function()
+local bContar = btnV("Contar en el mapa el ítem elegido", 28)
+conectar(bContar.MouseButton1Click, function()
     local def = ITEMS[idxPrueba]
-    if not dropRem then nota("Primero busca el remote de DROP.") return end
-    if not hrp() then return end
-    if not (buscarInventario(def) or rellenar(def)) then
-        nota("No tengo " .. def.t .. ".")
+    nota("En el mapa hay " .. contarEnMapa(def) .. " " .. def.t .. " reales ahora.")
+end)
+local bProbar = btnV("Traer 1 aquí y revisar su prompt", 32)
+conectar(bProbar.MouseButton1Click, function()
+    if generando.activo then nota("Espera a que termine lo que estoy trayendo.") return end
+    local def = ITEMS[idxPrueba]
+    local r = hrp()
+    if not r then return end
+    local pool = candidatos(def, nil)
+    if #pool == 0 then
+        nota("No hay " .. def.t .. " reales en el mapa ahora.")
         return
     end
-    local c = carpetaItems()
-    local previos = {}
-    if c then for _, o in ipairs(c:GetChildren()) do previos[o] = true end end
-    soltarUno(def)
-    task.wait(0.6)
-    local nuevos = {}
-    if c then
-        for _, o in ipairs(c:GetChildren()) do
-            if not previos[o] then table.insert(nuevos, o) end
-        end
-    end
-    if #nuevos == 0 then nota("No apareció nada: remote incorrecto.") return end
-    local o = nuevos[1]
-    local prompts = 0
-    for _, d in ipairs(o:GetDescendants()) do
-        if d:IsA("ProximityPrompt") then prompts = prompts + 1 end
-    end
-    local attrs = {}
-    pcall(function()
-        for k, v in pairs(o:GetAttributes()) do
-            table.insert(attrs, k .. "=" .. tostring(v))
-        end
-    end)
-    print("[VS99] soltado:", o.Name, "prompts:", prompts,
-        "attrs:", table.concat(attrs, ", "))
-    nota("Salió " .. o.Name .. " · prompts: " .. prompts
-        .. (#attrs > 0 and (" · " .. table.concat(attrs, ", ")) or ""))
-end)
-local bRellenar = btnV("Rellenar ítem elegido", 26)
-conectar(bRellenar.MouseButton1Click, function()
-    local def = ITEMS[idxPrueba]
+    local item = pool[1]
+    local posiciones, frente = posicionesFila(r, 1)
+    nota("Trayendo 1 " .. item.Name .. "...")
     task.spawn(function()
-        nota(rellenar(def) and ("Tienes " .. def.t .. ".")
-            or ("No pude rellenar " .. def.t .. "."))
+        local ok = traerItem(item, posiciones[1], frente)
+        local prompts = 0
+        for _, d in ipairs(item:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and d.Enabled then prompts = prompts + 1 end
+        end
+        print("[VS99] traido:", item.Name, "ok:", ok, "prompts activos:", prompts)
+        nota(ok and ("Llegó " .. item.Name .. " · prompts activos: " .. prompts
+            .. ". Tócalo para comer/guardar.")
+            or ("No pude traer " .. item.Name .. "."))
     end)
 end)
 
@@ -1035,7 +881,7 @@ conectar(bSpawn.MouseButton1Click, function()
             if o:IsA("SpawnLocation") then sp = o; break end
         end
     end
-    if sp then ir(sp.Position) else nota("No encontre spawn.") end
+    if sp then ir(sp.Position) else nota("No encontré spawn.") end
 end)
 local bGuardar = btnT("Guardar posición")
 conectar(bGuardar.MouseButton1Click, function()
@@ -1053,7 +899,11 @@ end)
 activarPestana("Items")
 actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
--- Ya no se buscan remotes solos al cargar (soltaba items de prueba
--- sin pedirlo): se buscan la primera vez que pones algo en modo real.
-nota("v12 · escribe la cantidad y toca el ítem. Sin lluvia.")
-print("[VS99] v12 cargado")
+local clonesBorrados = limpiarClonesViejos()
+if clonesBorrados > 0 then
+    nota("v13 · borré " .. clonesBorrados
+        .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
+else
+    nota("v13 · ítems reales del mapa. Escribe la cantidad y toca el ítem.")
+end
+print("[VS99] v13 cargado")
