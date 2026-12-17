@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v28 · Delta
+--  VENICE SHOP · 99 NITF · v29 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v28"; title.Parent = main
+title.Text = "VENICE SHOP v29"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -484,10 +484,15 @@ local function baseFila(r)
         derecha = derecha.Unit
     end
     local pisoBase = sueloDebajo(r.Position, r.Position.Y)
+    local centro = r.Position + frente * DISTANCIA
+    local fogata = buscarDestino({ "mainfire", "campfire", "fireplace" })
+    if fogata and distXZ(fogata.Position, r.Position) <= 400 then
+        centro = fogata.Position + frente * 9
+    end
     return {
         frente = frente,
         derecha = derecha,
-        centro = r.Position + frente * DISTANCIA,
+        centro = centro,
         yBase = pisoBase and pisoBase.Y or (r.Position.Y - 3),
         yRef = r.Position.Y,
     }
@@ -881,6 +886,69 @@ generarSegunTipo = function(def, faltan)
                 task.wait(0.15)
             end
         end
+    elseif def.k == "zanahoria" then
+        -- Cosechar zanahorias silvestres y de parcelas con su prompt
+        for _, o in ipairs(workspace:GetDescendants()) do
+            if generando.cancelar or not gui.Parent then break end
+            local nombre = (o.Name or ""):lower()
+            if o:IsA("Model") and (nombre:find("carrot", 1, true)
+                or nombre:find("farm plot", 1, true)) then
+                local prompt = promptDe(o,
+                    { "harvest", "pick", "take", "cosech", "agarr" })
+                if prompt then dispararPrompt(prompt) end
+            end
+        end
+        -- Plantar una zanahoria una y otra vez junto a la fogata
+        local zanahorias = candidatos({ p = { "Carrot" } }, nil)
+        local carpetaRemotes = RS:FindFirstChild("RemoteEvents")
+        local plantar = carpetaRemotes
+            and carpetaRemotes:FindFirstChild("RequestPlantItem")
+        if plantar and #zanahorias > 0 then
+            local inicio, fin = remotesArrastre()
+            local semilla = zanahorias[1]
+            if inicio then
+                pcall(function() inicio:FireServer(refItem(semilla)) end)
+            end
+            local plantadas = faltan and math.min(120, faltan * 2) or 60
+            local pendientes = 0
+            for i = 1, plantadas do
+                if generando.cancelar then break end
+                local angulo = (i / plantadas) * math.pi * 2
+                local radio = 12 + (i % 3) * 4
+                local pos = r.Position + Vector3.new(
+                    math.cos(angulo) * radio, 0, math.sin(angulo) * radio)
+                local piso = sueloDebajo(pos, r.Position.Y + 30)
+                if piso then
+                    pendientes = pendientes + 1
+                    task.spawn(function()
+                        pcall(function()
+                            plantar:InvokeServer(refItem(semilla), piso)
+                        end)
+                        pendientes = pendientes - 1
+                    end)
+                end
+            end
+            local espera = 0
+            while pendientes > 0 and espera < 2 do
+                task.wait(0.02)
+                espera = espera + 0.02
+            end
+            if fin then
+                pcall(function() fin:FireServer(refItem(semilla)) end)
+            end
+            -- Cosechar lo plantado
+            for _, o in ipairs(workspace:GetDescendants()) do
+                if generando.cancelar or not gui.Parent then break end
+                if o:IsA("Model")
+                    and (o.Name or ""):lower():find("carrot", 1, true) then
+                    local prompt = promptDe(o,
+                        { "harvest", "pick", "take", "cosech", "agarr" })
+                    if prompt then dispararPrompt(prompt) end
+                end
+            end
+        end
+        abrirCofresCargados(true)
+        task.wait(0.3)
     elseif def.k == "carne" then
         -- Cazar donde estan, todos a la vez: nada de arrastrarte
         -- el animal vivo. La carne cae al mapa y luego va a tu fila.
@@ -2172,9 +2240,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v28 · borré " .. clonesBorrados
+    nota("v29 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v28 · auditoría completa: defensa, tala y velocidad.")
+    nota("v29 · todo cae en tu base, junto a la fogata.")
 end
-print("[VS99] v28 cargado")
+print("[VS99] v29 cargado")
