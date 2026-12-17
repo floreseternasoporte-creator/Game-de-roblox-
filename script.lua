@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v29 · Delta
+--  VENICE SHOP · 99 NITF · v30 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v29"; title.Parent = main
+title.Text = "VENICE SHOP v30"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -445,6 +445,25 @@ local function candidatos(def, excluir)
         if a.prioridad ~= b.prioridad then return a.prioridad < b.prioridad end
         return a.distancia < b.distancia
     end)
+    if #out == 0 then
+        for _, o in ipairs(workspace:GetDescendants()) do
+            if o:IsA("Model") and coincide(o.Name, def.p)
+                and not o:GetAttribute("VS99")
+                and not (excluir and excluir[o])
+                and not o:FindFirstAncestor("Characters") then
+                local pos = posicionModelo(o)
+                if pos then
+                    table.insert(out, {
+                        item = o, prioridad = 1,
+                        distancia = r and distXZ(pos, r.Position) or 0,
+                    })
+                end
+            end
+        end
+        table.sort(out, function(a, b)
+            return a.distancia < b.distancia
+        end)
+    end
     local items = {}
     for _, e in ipairs(out) do table.insert(items, e.item) end
     return items
@@ -1130,6 +1149,7 @@ local function ponerEnFila(def, cantidad)
 
     -- 1) Lo que ya esta cargado en tu zona
     local pool = candidatos(def, excluir())
+    registrar(def.t .. ": hay " .. #pool .. " cargados en tu zona.")
     local aTraer = math.min(cantidad - tengo, #pool)
     if aTraer > 0 then colocar(puestosLibres(aTraer), pool) end
 
@@ -1142,6 +1162,7 @@ local function ponerEnFila(def, cantidad)
             .. " de " .. cantidad .. ")...")
         abrirCofresCargados()
         local pool2 = candidatos(def, excluir())
+        registrar(def.t .. ": tras cofres hay " .. #pool2 .. ".")
         local traer = math.min(cantidad - tengo - nuevos, #pool2)
         if traer > 0 then colocar(puestosLibres(traer), pool2) end
     end
@@ -1156,6 +1177,8 @@ local function ponerEnFila(def, cantidad)
             .. " en tu fogata: " .. antes .. " de " .. cantidad .. "...")
         generarSegunTipo(def, cantidad)
         local pool3 = candidatos(def, excluir())
+        registrar(def.t .. ": tras generar hay " .. #pool3
+            .. ", en fila van " .. (tengo + nuevos) .. ".")
         local traer = math.min(cantidad - tengo - nuevos, #pool3)
         if traer > 0 then colocar(puestosLibres(traer), pool3) end
         if tengo + nuevos <= antes then
@@ -2240,9 +2263,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v29 · borré " .. clonesBorrados
+    nota("v30 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v29 · todo cae en tu base, junto a la fogata.")
+    nota("v30 · conteos reales en Log, nada de generar en silencio.")
 end
-print("[VS99] v29 cargado")
+print("[VS99] v30 cargado")
