@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v25 · Delta
+--  VENICE SHOP · 99 NITF · v26 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v25"; title.Parent = main
+title.Text = "VENICE SHOP v26"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -185,7 +185,18 @@ notaLabel.TextYAlignment = Enum.TextYAlignment.Center
 notaLabel.TextColor3 = Color3.fromRGB(165, 165, 175)
 notaLabel.Visible = false; notaLabel.Parent = main
 local notaToken = 0
+local registro = {}
+local etiquetaTerminal
+local function registrar(t)
+    table.insert(registro, os.date("%H:%M:%S") .. "  " .. t)
+    if #registro > 60 then table.remove(registro, 1) end
+    if etiquetaTerminal then
+        etiquetaTerminal.Text = table.concat(registro, "\n")
+    end
+    print("[VS99]", t)
+end
 local function nota(t)
+    registrar(t)
     if not gui.Parent then return end
     notaToken = notaToken + 1
     local mi = notaToken
@@ -200,7 +211,7 @@ local pestanas = {}
 local activarPestana
 local function crearPestana(nombre)
     local tb = Instance.new("TextButton")
-    tb.Size = UDim2.new(1 / 4, -3, 1, 0)
+    tb.Size = UDim2.new(1 / 5, -3, 1, 0)
     tb.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
     tb.Text = nombre; tb.TextColor3 = Color3.fromRGB(180, 180, 190)
     tb.Font = Enum.Font.GothamBold; tb.TextSize = 9; tb.Parent = barra
@@ -818,10 +829,10 @@ generarSegunTipo = function(def, faltan)
             if inicio then
                 pcall(function() inicio:FireServer(refItem(brote)) end)
             end
-            task.wait(0.1)
             -- El mismo brote plantado una y otra vez en circulo:
             -- el juego genera un arbol nuevo por cada plantada
-            local plantadas = faltan and math.min(60, faltan * 2) or 40
+            local plantadas = faltan and math.min(120, faltan * 2) or 60
+            local pendientes = 0
             for i = 1, plantadas do
                 if generando.cancelar then break end
                 local angulo = (i / plantadas) * math.pi * 2
@@ -830,11 +841,19 @@ generarSegunTipo = function(def, faltan)
                     math.cos(angulo) * radio, 0, math.sin(angulo) * radio)
                 local piso = sueloDebajo(pos, r.Position.Y + 30)
                 if piso then
-                    pcall(function()
-                        plantar:InvokeServer(refItem(brote), piso)
+                    pendientes = pendientes + 1
+                    task.spawn(function()
+                        pcall(function()
+                            plantar:InvokeServer(refItem(brote), piso)
+                        end)
+                        pendientes = pendientes - 1
                     end)
                 end
+            end
+            local esperaPlant = 0
+            while pendientes > 0 and esperaPlant < 2 do
                 task.wait(0.02)
+                esperaPlant = esperaPlant + 0.02
             end
             if fin then
                 pcall(function() fin:FireServer(refItem(brote)) end)
@@ -843,19 +862,23 @@ generarSegunTipo = function(def, faltan)
         end
         -- Talar con el remote de dano, todos a la vez, sin moverte
         if hacha then
-            for _ = 1, 30 do
+            local arboles = arbolesCargados(400)
+            for _ = 1, 12 do
                 if generando.cancelar or not gui.Parent then break end
                 if faltan and #candidatos({ p = { "Log" } }, nil) >= faltan then
                     break
                 end
-                local arboles = arbolesCargados(220)
-                if #arboles == 0 then break end
+                local vivos = 0
                 for _, arbol in ipairs(arboles) do
-                    task.spawn(function()
-                        danar(arbol.modelo, hacha)
-                    end)
+                    if arbol.modelo.Parent then
+                        vivos = vivos + 1
+                        task.spawn(function()
+                            danar(arbol.modelo, hacha)
+                        end)
+                    end
                 end
-                task.wait(0.2)
+                if vivos == 0 then break end
+                task.wait(0.15)
             end
         end
     elseif def.k == "carne" then
@@ -978,34 +1001,45 @@ local function ponerEnFila(def, cantidad)
         end
         task.wait(0.12)
         local puestos = 0
+        local fallos = {}
         for _, a in ipairs(asignaciones) do
-            if generando.cancelar then motivo = motivo or "Cancelado."; break end
             if llego(a.item, a.pos) then
                 fila.items[a.puesto] = a.item
                 enFila[a.item] = true
                 puestos = puestos + 1
             else
                 intentados[a.item] = true
-                local puestoOk = false
-                for _ = 1, 2 do
+                table.insert(fallos, a)
+            end
+        end
+        if #fallos > 0 and not generando.cancelar then
+            local pendientes = #fallos
+            for _, a in ipairs(fallos) do
+                task.spawn(function()
                     if traerItem(a.item, a.pos, base.frente) then
                         fila.items[a.puesto] = a.item
                         enFila[a.item] = true
-                        puestoOk = true
                         puestos = puestos + 1
-                        break
-                    end
-                    if siguiente <= #pool then
-                        a.item = pool[siguiente]
-                        intentados[a.item] = true
+                    elseif siguiente <= #pool then
+                        local otro = pool[siguiente]
                         siguiente = siguiente + 1
-                    else
-                        break
+                        intentados[otro] = true
+                        if traerItem(otro, a.pos, base.frente) then
+                            fila.items[a.puesto] = otro
+                            enFila[otro] = true
+                            puestos = puestos + 1
+                        end
                     end
-                end
-                if not puestoOk and not motivo then
-                    motivo = "Algunos " .. def.t .. " no se dejaron traer."
-                end
+                    pendientes = pendientes - 1
+                end)
+            end
+            local espera = 0
+            while pendientes > 0 and espera < 3 do
+                task.wait(0.02)
+                espera = espera + 0.02
+            end
+            if puestos < #asignaciones and not motivo then
+                motivo = "Algunos " .. def.t .. " no se dejaron traer."
             end
         end
         nuevos = nuevos + puestos
@@ -1518,9 +1552,18 @@ local function recogerItem(item)
 end
 
 local function generarArma()
-    abrirCofresCargados()
     local tool, def = herramientaArma()
     if not tool then
+        for _, arma in ipairs(ARMAS) do
+            local pool = candidatos({ p = arma.p }, nil)
+            if #pool > 0 and recogerItem(pool[1]) then
+                tool, def = herramientaArma()
+                if tool then break end
+            end
+        end
+    end
+    if not tool then
+        abrirCofresCargados(true)
         for _, arma in ipairs(ARMAS) do
             local pool = candidatos({ p = arma.p }, nil)
             if #pool > 0 and recogerItem(pool[1]) then
@@ -1733,7 +1776,7 @@ conectar(bCancelar.MouseButton1Click, function()
         nota("No estoy poniendo nada.")
     end
 end)
-local bMolino = btnL("Meter todo el hierro al molino", 32)
+local bMolino = btnL("Hierro al molino y madera a fogata y molino", 36)
 conectar(bMolino.MouseButton1Click, function()
     task.spawn(function()
         tomarTurno()
@@ -1745,38 +1788,43 @@ conectar(bMolino.MouseButton1Click, function()
         end
         local molino = buscarDestino(
             { "grinder", "molino", "crafting", "bench" })
-        local destino = molino and molino.Position
-        if not destino then
-            local r = hrp()
-            destino = r and (r.Position + Vector3.new(0, 6, -8))
-        end
+        local fogata = buscarDestino(
+            { "mainfire", "campfire", "fireplace", "fogata" })
+        local r = hrp()
+        local destinoMolino = (molino and molino.Position)
+            or (r and (r.Position + Vector3.new(0, 6, -8)))
+        local destinoFogata = (fogata and fogata.Position)
+            or destinoMolino
         local metidos = 0
-        if destino then
-            local pendientes = 0
-            for _, def in ipairs({ defHierro, defMadera }) do
-                if def then
-                    for _, item in ipairs(candidatos(def, nil)) do
-                        if generando.cancelar then break end
-                        pendientes = pendientes + 1
-                        task.spawn(function()
-                            if traerRapido(item, destino,
-                                Vector3.new(0, 0, -1)) then
-                                metidos = metidos + 1
-                            end
-                            pendientes = pendientes - 1
-                        end)
-                    end
+        local pendientes = 0
+        local function meter(item, destino)
+            if not destino or generando.cancelar then return end
+            pendientes = pendientes + 1
+            task.spawn(function()
+                if traerRapido(item, destino, Vector3.new(0, 0, -1)) then
+                    metidos = metidos + 1
                 end
+                pendientes = pendientes - 1
+            end)
+        end
+        if defHierro then
+            for _, item in ipairs(candidatos(defHierro, nil)) do
+                meter(item, destinoMolino)
             end
-            local espera = 0
-            while pendientes > 0 and espera < 3 do
-                task.wait(0.02)
-                espera = espera + 0.02
+        end
+        if defMadera then
+            for i, item in ipairs(candidatos(defMadera, nil)) do
+                meter(item, i % 2 == 0 and destinoFogata or destinoMolino)
             end
+        end
+        local espera = 0
+        while pendientes > 0 and espera < 3 do
+            task.wait(0.02)
+            espera = espera + 0.02
         end
         generando.activo = false
         nota(metidos > 0
-            and ("Metí " .. metidos .. " de hierro y madera al molino.")
+            and ("Metí " .. metidos .. ": hierro al molino y madera a la fogata y al molino.")
             or "No hay hierro ni madera cargados para el molino.")
     end)
 end)
@@ -1903,34 +1951,61 @@ secV("Eventos del servidor (día 1, salen la noche 3)")
 -- al instante. La via real son las Modifier Flames el dia 1 con la
 -- fogata a medias y una Supply Crate: eliges la flame, la usas y
 -- llenas la fogata. El evento sale la noche 3 para TODOS.
-local function activarEvento(nombreFlame, nombreEvento)
+local function activarEvento(nombreOffering, nombreEvento)
     task.spawn(function()
-        local abierta = false
+        -- Abrir la Caja de Objetos: SpawnSupplyChest es el remote
+        -- real que salio en tu diagnostico
+        local carpetaRemotes = RS:FindFirstChild("RemoteEvents")
+        local spawn = carpetaRemotes
+            and carpetaRemotes:FindFirstChild("SpawnSupplyChest")
+        if spawn then
+            pcall(function() spawn:FireServer() end)
+            task.wait(0.6)
+        end
         for _, o in ipairs(workspace:GetDescendants()) do
             if o:IsA("Model")
                 and (o.Name or ""):lower():find("supply", 1, true) then
-                abierta = dispararPrompt(
-                    promptDe(o, { "open", "use", "abrir" })) and true
+                dispararPrompt(promptDe(o, { "open", "use", "abrir" }))
                 break
             end
         end
-        if abierta then
-            nota("Supply Crate abierta. Elige tu " .. nombreFlame
-                .. ", úsala y llena la fogata: el evento sale la "
-                .. "noche 3 para todo el servidor.")
+        task.wait(0.6)
+        -- Pulsar tu ofrenda real en la caja
+        local pulsada = false
+        local guiJugador = lp:FindFirstChild("PlayerGui")
+        if guiJugador then
+            for _, o in ipairs(guiJugador:GetDescendants()) do
+                local texto = ""
+                pcall(function() texto = o.Text or "" end)
+                if (o:IsA("GuiButton") or o:IsA("TextButton"))
+                    and texto:lower():find(nombreOffering:lower(), 1, true) then
+                    if firesignal then
+                        pcall(function()
+                            firesignal(o.MouseButton1Click)
+                        end)
+                    end
+                    pcall(function() o:Activate() end)
+                    pulsada = true
+                    break
+                end
+            end
+        end
+        if pulsada then
+            nota(nombreOffering .. " elegida. Colócala en la fogata y "
+                .. "llénala: " .. nombreEvento
+                .. " sale la noche 3 para todo el servidor.")
         else
-            nota(nombreEvento .. " real: necesitas la " .. nombreFlame
-                .. ". Día 1, fogata a medias, Supply Crate (3 madera), "
-                .. "eliges la flame y llenas la fogata. Sale la noche 3 "
-                .. "para todos. Sin flame no hay evento, eso es del juego.")
+            nota("Abre la Caja de Objetos el día 1 y toca tu "
+                .. nombreOffering .. ". Colócala en la fogata, llénala "
+                .. "y el evento sale la noche 3 para todos.")
         end
     end)
 end
 for _, evento in ipairs({
-    { "Alien Flame", "Evento alienígena" },
-    { "Halloween Carnival Flame", "Evento de Halloween" },
-    { "Meteor Flame", "Lluvia de meteoros" },
-    { "Frog Flame", "Invasión de ranas" },
+    { "Alien Offering", "Evento alienígena" },
+    { "Carnival Offering", "Evento de Halloween" },
+    { "Meteor Offering", "Lluvia de meteoros" },
+    { "Frog Offering", "Invasión de ranas" },
 }) do
     local bEvento = btnV("Activar: " .. evento[2], 32)
     conectar(bEvento.MouseButton1Click, function()
@@ -2026,6 +2101,20 @@ end)
 
 --------------------------------------------------------------- PESTANA TP
 local secT, btnT = crearPestana("TP")
+local secLog, btnLog = crearPestana("Log")
+secLog("Terminal de errores y avisos")
+local bLimpiarLog = btnLog("Limpiar terminal", 30)
+conectar(bLimpiarLog.MouseButton1Click, function()
+    registro = {}
+    if etiquetaTerminal then etiquetaTerminal.Text = "" end
+end)
+etiquetaTerminal = secLog("")
+etiquetaTerminal.TextSize = 14
+etiquetaTerminal.TextWrapped = true
+etiquetaTerminal.Size = UDim2.new(1, -20, 0, 900)
+etiquetaTerminal.TextYAlignment = Enum.TextYAlignment.Top
+etiquetaTerminal.TextColor3 = Color3.fromRGB(235, 235, 245)
+etiquetaTerminal.Text = table.concat(registro, "\n")
 local function ir(pos)
     local r = hrp(); if not r then return end
     local destino = pos + Vector3.new(0, 4, 0)
@@ -2069,9 +2158,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v25 · borré " .. clonesBorrados
+    nota("v26 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v25 · revivir arreglado: venda de tu Inventory y prompt mantenido.")
+    nota("v26 · rápido, ofrendas reales y terminal grande en Log.")
 end
-print("[VS99] v25 cargado")
+print("[VS99] v26 cargado")
