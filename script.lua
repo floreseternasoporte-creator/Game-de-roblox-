@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v16 · Delta
+--  VENICE SHOP · 99 NITF · v17 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -9,8 +9,9 @@
 --  comprueba al final, reintentando solo lo que haya fallado.
 --  Revive a todos los del servidor si mueren: venda en mano,
 --  junto al cuerpo, interaccion de revivir, y de vuelta a tu sitio.
---  Si pides 200, salen 200: recorre todo el mapa cargando zonas
---  y abriendo cofres hasta completar tu cantidad exacta.
+--  Si pides 200, salen 200 SIN teletransportarte: abre los cofres
+--  cargados, tala y replanta en tu fogata, caza animales y genera
+--  lo que falte hasta completar tu cantidad exacta.
 --  Si los cultistas atacan la fogata, genera armas (pistola y
 --  armas alienigenas) y defiende solo.
 --=============================================================
@@ -116,7 +117,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v16"; title.Parent = main
+title.Text = "VENICE SHOP v17"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -350,6 +351,11 @@ local ITEMS = {
     { k = "vendas", t = "VENDAS", p = { "Bandage" } },
     { k = "botiquin", t = "BOTIQUÍN", p = { "MedKit", "Med Kit" } },
     { k = "municion", t = "MUNICIÓN", p = { "Ammo" } },
+    { k = "hierro", t = "HIERRO (MOLINO)",
+      p = { "Sheet Metal", "Bolt", "Broken Fan", "Old Radio",
+            "Broken Microwave", "Tyre", "Tire", "UFO Scrap", "UFO Junk",
+            "Metal Chair", "Old Engine", "Washing Machine", "Scrap" } },
+    { k = "brotes", t = "BROTES", p = { "Sapling" } },
     { k = "pistola", t = "PISTOLA", p = { "Revolver" } },
     { k = "rifle", t = "RIFLE", p = { "Rifle" } },
     { k = "escopeta", t = "ESCOPETA", p = { "Tactical Shotgun", "Shotgun" } },
@@ -621,6 +627,151 @@ local promptDe, dispararPrompt
 -- Si en el mapa hay menos, pone los que haya y lo dice: nunca rellena
 -- con clones falsos. Si ya tenias la fila y comiste/guardaste algunos,
 -- tocar otra vez completa solo los puestos que faltan.
+local abrirCofresCargados, generarSegunTipo
+
+-- Abrir cofres ya cargados disparando su prompt desde donde estas
+abrirCofresCargados = function()
+    local abiertos = 0
+    for _, o in ipairs(workspace:GetDescendants()) do
+        if (o:IsA("Model") or o:IsA("BasePart"))
+            and o.Name:lower():find("chest", 1, true)
+            and not o:GetAttribute("VS99Abierto") then
+            o:SetAttribute("VS99Abierto", true)
+            if dispararPrompt(promptDe(o, { "open", "abrir" })) then
+                abiertos = abiertos + 1
+            end
+        end
+    end
+    if abiertos > 0 then task.wait(0.6) end
+    return abiertos
+end
+
+local function equiparHerramienta(patrones)
+    local function barrer(raiz)
+        if not raiz then return nil end
+        for _, o in ipairs(raiz:GetChildren()) do
+            if o:IsA("Tool") and coincide(o.Name, patrones) then return o end
+        end
+    end
+    local tool = barrer(lp.Character) or barrer(lp:FindFirstChild("Backpack"))
+    if tool and tool.Parent ~= lp.Character then
+        local hum = lp.Character
+            and lp.Character:FindFirstChildOfClass("Humanoid")
+        local ok = hum and pcall(function() hum:EquipTool(tool) end)
+        if not ok then pcall(function() tool.Parent = lp.Character end) end
+        task.wait(0.25)
+    end
+    return tool
+end
+
+local function modelosCerca(patrones, radio)
+    local r = hrp()
+    if not r then return {} end
+    local out = {}
+    for _, o in ipairs(workspace:GetDescendants()) do
+        if o:IsA("Model") and coincide(o.Name, patrones) then
+            local pos = posicionModelo(o)
+            if pos and distXZ(pos, r.Position) <= radio then
+                table.insert(out, { modelo = o, pos = pos })
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        return distXZ(a.pos, r.Position) < distXZ(b.pos, r.Position)
+    end)
+    return out
+end
+
+-- Genera items de verdad en tu fogata, sin teletransportarte:
+-- madera talando arboles y replantando brotes en circulo,
+-- carne trayendo animales y cazandolos con el hacha.
+generarSegunTipo = function(def, faltan)
+    local r = hrp()
+    if not r then return end
+    if def.k == "madera" or def.k == "brotes" then
+        local hacha = equiparHerramienta({ "Axe", "Chainsaw" })
+        -- Plantar brotes en circulo junto a la fogata: cada brote
+        -- plantado es un arbol nuevo que luego se tala
+        local brotes = candidatos({ p = { "Sapling" } }, nil)
+        local carpetaRemotes = RS:FindFirstChild("RemoteEvents")
+        local plantar = carpetaRemotes
+            and carpetaRemotes:FindFirstChild("RequestPlantItem")
+        if plantar and #brotes > 0 then
+            local inicio, fin = remotesArrastre()
+            for i, brote in ipairs(brotes) do
+                if i > 30 or generando.cancelar then break end
+                local angulo = (i / math.max(#brotes, 1)) * math.pi * 2
+                local pos = r.Position + Vector3.new(
+                    math.cos(angulo) * 14, 0, math.sin(angulo) * 14)
+                local piso = sueloDebajo(pos, r.Position.Y + 30)
+                if piso then
+                    if inicio then
+                        pcall(function() inicio:FireServer(refItem(brote)) end)
+                    end
+                    task.wait(0.05)
+                    -- Plantar el mismo brote varias veces seguidas:
+                    -- el juego genera un arbol por cada plantada
+                    for _ = 1, 6 do
+                        pcall(function()
+                            plantar:InvokeServer(refItem(brote), piso)
+                        end)
+                        task.wait(0.05)
+                    end
+                    if fin then
+                        pcall(function() fin:FireServer(refItem(brote)) end)
+                    end
+                end
+            end
+            task.wait(0.5)
+        end
+        -- Talar: balancear el hacha mirando a los arboles cercanos
+        if hacha then
+            for _ = 1, 60 do
+                if generando.cancelar or not gui.Parent then break end
+                if faltan and #candidatos({ p = { "Log" } }, nil) >= faltan then
+                    break
+                end
+                local arboles = modelosCerca(
+                    { "Tree", "Pine", "Sapling" }, 160)
+                if #arboles == 0 then break end
+                local objetivo = arboles[1]
+                local plano = Vector3.new(objetivo.pos.X, r.Position.Y,
+                    objetivo.pos.Z)
+                r.CFrame = CFrame.lookAt(r.Position, plano)
+                pcall(function() hacha:Activate() end)
+                task.wait(0.3)
+            end
+        end
+    elseif def.k == "carne" then
+        local hacha = equiparHerramienta({ "Axe", "Chainsaw", "Spear" })
+        local animales = modelosCerca(
+            { "Wolf", "Bunny", "Rabbit", "Bear", "Alpha" }, 220)
+        for _, animal in ipairs(animales) do
+            if generando.cancelar or not gui.Parent then break end
+            local hum = animal.modelo:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then
+                -- Traer el animal frente a ti y cazarlo ahi
+                local posiciones, frente = posicionesFila(r, 1)
+                traerRapido(animal.modelo, posiciones[1], frente)
+                task.wait(0.3)
+                if hacha then
+                    for _ = 1, 12 do
+                        if hum.Health <= 0 then break end
+                        local pos = posicionModelo(animal.modelo)
+                        if pos then
+                            local plano = Vector3.new(pos.X, r.Position.Y, pos.Z)
+                            r.CFrame = CFrame.lookAt(r.Position, plano)
+                        end
+                        pcall(function() hacha:Activate() end)
+                        task.wait(0.3)
+                    end
+                end
+            end
+        end
+        task.wait(0.4)
+    end
+end
+
 local function ponerEnFila(def, cantidad)
     local r = hrp()
     if not r then return 0, "Sin personaje.", 0 end
@@ -726,87 +877,153 @@ local function ponerEnFila(def, cantidad)
     local aTraer = math.min(cantidad - tengo, #pool)
     if aTraer > 0 then colocar(puestosLibres(aTraer), pool) end
 
-    -- 2) Si faltan, recorrer TODO el mapa: el juego solo carga los
-    -- items de la zona donde estas, por eso antes salian pocos.
-    -- En cada parada se carga la zona, se abren los cofres cercanos
-    -- (su botin tambien cuenta) y se trae lo que haya a tu fila.
+    -- 2) Abrir TODOS los cofres ya cargados sin moverte de tu sitio:
+    -- su botin (armas alienigenas, vendas, hierro, comida) entra al
+    -- mapa y se trae a tu fila. Nada de teletransportarte por ahi.
     if tengo + nuevos < cantidad and not generando.cancelar and gui.Parent then
-        local puntos = {}
-        local PASO, RADIO = 350, 1750
-        for gx = -RADIO, RADIO, PASO do
-            for gz = -RADIO, RADIO, PASO do
-                local d = math.sqrt(gx * gx + gz * gz)
-                if d > 0 and d <= RADIO then
-                    table.insert(puntos, { x = gx, z = gz, d = d })
-                end
-            end
-        end
-        table.sort(puntos, function(a, b) return a.d < b.d end)
         nota("Generando tus " .. cantidad .. " " .. def.t
-            .. ": recorriendo el mapa (" .. (tengo + nuevos)
+            .. ": abriendo cofres (" .. (tengo + nuevos)
             .. " de " .. cantidad .. ")...")
-        for n, punto in ipairs(puntos) do
-            if tengo + nuevos >= cantidad then break end
-            if generando.cancelar then motivo = "Cancelado."; break end
-            if not gui.Parent then motivo = "Panel cerrado."; break end
-            local r2 = hrp()
-            if not r2 then break end
-            local destino = Vector3.new(origen.Position.X + punto.x,
-                origen.Position.Y + 30, origen.Position.Z + punto.z)
-            local piso = sueloDebajo(destino, destino.Y)
-            if piso then
-                r2.CFrame = CFrame.new(piso + Vector3.new(0, 3, 0))
-                r2.AssemblyLinearVelocity = Vector3.zero
-                task.wait(0.55)
-                -- Abrir cofres cercanos: su botin entra al mapa
-                local abiertos = 0
-                for _, o in ipairs(workspace:GetDescendants()) do
-                    if abiertos >= 6 then break end
-                    if (o:IsA("Model") or o:IsA("BasePart"))
-                        and o.Name:lower():find("chest", 1, true)
-                        and not o:GetAttribute("VS99Abierto") then
-                        local pos = posicionModelo(o)
-                        if pos and distXZ(pos, piso) <= 160 then
-                            o:SetAttribute("VS99Abierto", true)
-                            local r3 = hrp()
-                            if r3 then
-                                r3.CFrame = CFrame.new(pos + Vector3.new(3, 3, 0))
-                                r3.AssemblyLinearVelocity = Vector3.zero
-                                task.wait(0.2)
-                                dispararPrompt(promptDe(o, { "open", "abrir" }))
-                                task.wait(0.35)
-                                abiertos = abiertos + 1
-                            end
-                        end
-                    end
-                end
-                local pool2 = candidatos(def, excluir())
-                local faltan = cantidad - tengo - nuevos
-                local traer = math.min(faltan, #pool2)
-                if traer > 0 then
-                    colocar(puestosLibres(traer), pool2)
-                end
-                if n % 8 == 0 and tengo + nuevos < cantidad then
-                    nota("Generando tus " .. cantidad .. " " .. def.t
-                        .. ": " .. (tengo + nuevos) .. " de " .. cantidad .. "...")
-                end
+        abrirCofresCargados()
+        local pool2 = candidatos(def, excluir())
+        local traer = math.min(cantidad - tengo - nuevos, #pool2)
+        if traer > 0 then colocar(puestosLibres(traer), pool2) end
+    end
+
+    -- 3) Generar lo que falte en tu propia fogata, sin moverte:
+    -- madera talando y replantando brotes, carne cazando animales.
+    local rondasSinProgreso = 0
+    while tengo + nuevos < cantidad and not generando.cancelar and gui.Parent
+        and rondasSinProgreso < 4 do
+        local antes = tengo + nuevos
+        nota("Generando tus " .. cantidad .. " " .. def.t
+            .. " en tu fogata: " .. antes .. " de " .. cantidad .. "...")
+        generarSegunTipo(def, cantidad)
+        local pool3 = candidatos(def, excluir())
+        local traer = math.min(cantidad - tengo - nuevos, #pool3)
+        if traer > 0 then colocar(puestosLibres(traer), pool3) end
+        if tengo + nuevos <= antes then
+            rondasSinProgreso = rondasSinProgreso + 1
+            abrirCofresCargados()
+            local pool4 = candidatos(def, excluir())
+            local traer4 = math.min(cantidad - tengo - nuevos, #pool4)
+            if traer4 > 0 then
+                colocar(puestosLibres(traer4), pool4)
+                rondasSinProgreso = 0
             end
-        end
-        local r4 = hrp()
-        if r4 then
-            r4.CFrame = origen
-            r4.AssemblyLinearVelocity = Vector3.zero
+        else
+            rondasSinProgreso = 0
         end
     end
 
     if tengo + nuevos < cantidad and not motivo then
-        motivo = "Recorrí todo el mapa y solo existen "
-            .. (tengo + nuevos) .. " " .. def.t .. " en esta partida."
+        motivo = "Generé todo lo posible sin moverte y solo salieron "
+            .. (tengo + nuevos) .. " " .. def.t .. "."
     end
     return tengo + nuevos, motivo, nuevos
 end
 
-local function ponerItems(def)
+
+local ponerItems
+
+-- Talar TODOS los arboles cargados del mapa para mucha madera:
+-- primero a hachazos desde tu sitio, y si un arbol no cae de lejos,
+-- va a el, lo tala y sigue con el siguiente. Al final vuelves a tu
+-- sitio y toda la madera queda en fila frente a ti.
+local function talarTodos()
+    if generando.activo then
+        nota("Espera a que termine lo que estoy generando.")
+        return
+    end
+    generando.activo = true
+    generando.cancelar = false
+    task.spawn(function()
+        local r = hrp()
+        local origen = r and r.CFrame
+        local talados = 0
+        local ok, err = pcall(function()
+            local hacha = equiparHerramienta({ "Axe", "Chainsaw" })
+            if not hacha then
+                nota("No tienes hacha para talar.")
+                return
+            end
+            nota("Talando todos los árboles del mapa...")
+            local sinProgreso = 0
+            while gui.Parent and not generando.cancelar
+                and sinProgreso < 3 do
+                local arboles = modelosCerca({ "Tree", "Pine" }, 100000)
+                if #arboles == 0 then break end
+                local antes = #arboles
+                for _, arbol in ipairs(arboles) do
+                    if generando.cancelar or not gui.Parent then break end
+                    local r2 = hrp()
+                    if not r2 then break end
+                    local pos = posicionModelo(arbol.modelo) or arbol.pos
+                    -- A hachazos desde tu sitio primero
+                    local plano = Vector3.new(pos.X, r2.Position.Y, pos.Z)
+                    r2.CFrame = CFrame.lookAt(r2.Position, plano)
+                    for _ = 1, 3 do
+                        pcall(function() hacha:Activate() end)
+                        task.wait(0.25)
+                    end
+                    if arbol.modelo.Parent then
+                        -- No cayó de lejos: ir a él y talarlo ahí
+                        local piso = sueloDebajo(pos, pos.Y + 60)
+                        local destino = (piso or pos) + Vector3.new(3, 3, 0)
+                        r2.CFrame = CFrame.lookAt(destino,
+                            Vector3.new(pos.X, destino.Y, pos.Z))
+                        r2.AssemblyLinearVelocity = Vector3.zero
+                        task.wait(0.2)
+                        for _ = 1, 14 do
+                            if not arbol.modelo.Parent then break end
+                            if generando.cancelar then break end
+                            pcall(function() hacha:Activate() end)
+                            task.wait(0.25)
+                        end
+                    end
+                    if not arbol.modelo.Parent then
+                        talados = talados + 1
+                        if talados % 10 == 0 then
+                            nota("Talando... " .. talados .. " árboles caídos.")
+                        end
+                    end
+                end
+                local despues = #modelosCerca({ "Tree", "Pine" }, 100000)
+                if despues >= antes then
+                    sinProgreso = sinProgreso + 1
+                else
+                    sinProgreso = 0
+                end
+            end
+        end)
+        local r3 = hrp()
+        if r3 and origen then
+            r3.CFrame = origen
+            r3.AssemblyLinearVelocity = Vector3.zero
+        end
+        generando.activo = false
+        if not ok then
+            print("[VS99] error talando:", err)
+            nota("Error talando. Mira la consola (F9).")
+            return
+        end
+        local defMadera
+        for _, d in ipairs(ITEMS) do
+            if d.k == "madera" then defMadera = d end
+        end
+        local troncos = defMadera and candidatos(defMadera, nil) or {}
+        if #troncos > 0 then
+            nota("Talados " .. talados .. " árboles. Trayendo "
+                .. #troncos .. " de madera a tu fila...")
+            fijarCantidad(#troncos, false)
+            ponerItems(defMadera)
+        else
+            nota("Talados " .. talados .. " árboles, pero no salió madera.")
+        end
+    end)
+end
+
+ponerItems = function(def)
     if generando.activo then
         nota("Ya estoy trayendo ítems. Espera o toca CANCELAR.")
         return
@@ -1149,6 +1366,7 @@ local function recogerItem(item)
 end
 
 local function generarArma()
+    abrirCofresCargados()
     local tool, def = herramientaArma()
     if not tool then
         for _, arma in ipairs(ARMAS) do
@@ -1212,8 +1430,8 @@ local function defenderFogata()
             nota("¡Cultistas en la fogata! Generando arma y defendiendo...")
             local tool, def = generarArma()
             if not tool then
-                nota("Cultistas cerca y no hay armas en la zona. "
-                    .. "Toca PONER 1 ARMA ALIENÍGENA y te la traigo del mapa.")
+                nota("Cultistas cerca y no salió ningún arma de los cofres. "
+                    .. "Toca PONER 1 ARMA ALIENÍGENA.")
                 return
             end
             nota("Defendiendo con " .. def.t .. " contra "
@@ -1363,6 +1581,49 @@ conectar(bCancelar.MouseButton1Click, function()
         nota("No estoy poniendo nada.")
     end
 end)
+local bMolino = btnL("Meter todo el hierro al molino", 32)
+conectar(bMolino.MouseButton1Click, function()
+    if generando.activo then
+        nota("Espera a que termine lo que estoy generando.")
+        return
+    end
+    generando.activo = true
+    generando.cancelar = false
+    task.spawn(function()
+        abrirCofresCargados()
+        local defHierro, defMadera
+        for _, d in ipairs(ITEMS) do
+            if d.k == "hierro" then defHierro = d end
+            if d.k == "madera" then defMadera = d end
+        end
+        local molino = buscarDestino(
+            { "grinder", "molino", "crafting", "bench" })
+        local destino = molino and molino.Position
+        if not destino then
+            local r = hrp()
+            destino = r and (r.Position + Vector3.new(0, 6, -8))
+        end
+        local metidos = 0
+        if destino then
+            for _, def in ipairs({ defHierro, defMadera }) do
+                if def then
+                    for _, item in ipairs(candidatos(def, nil)) do
+                        if generando.cancelar then break end
+                        if traerRapido(item, destino, Vector3.new(0, 0, -1)) then
+                            metidos = metidos + 1
+                        end
+                    end
+                end
+            end
+        end
+        generando.activo = false
+        nota(metidos > 0
+            and ("Metí " .. metidos .. " de hierro y madera al molino.")
+            or "No hay hierro ni madera cargados para el molino.")
+    end)
+end)
+local bTalar = btnL("TALAR TODOS LOS ÁRBOLES (mucha madera)", 36)
+conectar(bTalar.MouseButton1Click, function() talarTodos() end)
 local bOlvidar = btnL("Olvidar fila actual (traer de cero)", 28)
 conectar(bOlvidar.MouseButton1Click, function()
     fila = { clave = nil, objetivo = 0, items = {} }
@@ -1426,7 +1687,7 @@ conectar(bArmas.MouseButton1Click, function()
         local tool, def = generarArma()
         defendiendo = false
         nota(tool and ("Arma lista en tu mano: " .. def.t .. ".")
-            or "No hay armas cargadas en esta zona. Toca PONER 1 ARMA ALIENÍGENA y recorro el mapa por ella.")
+            or "No salió ningún arma de los cofres cargados. Toca PONER 1 ARMA ALIENÍGENA.")
     end)
 end)
 
@@ -1561,9 +1822,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v16 · borré " .. clonesBorrados
+    nota("v17 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v16 · cantidad exacta recorriendo el mapa, revivo a todos y defiendo la fogata.")
+    nota("v17 · cantidad exacta sin moverte: cofres, talar, cazar, hierro al molino.")
 end
-print("[VS99] v16 cargado")
+print("[VS99] v17 cargado")
