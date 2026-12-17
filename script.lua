@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v32 · Delta
+--  VENICE SHOP · 99 NITF · v33 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v32"; title.Parent = main
+title.Text = "VENICE SHOP v33"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -397,8 +397,13 @@ local ITEMS = {
 
 local function coincide(nombre, patrones)
     if not nombre then return false end
+    local n = nombre:lower()
     for _, pat in ipairs(patrones) do
-        if nombre:lower():find(pat:lower(), 1, true) then return true end
+        local q = pat:lower()
+        if n == q or n:sub(1, #q + 1) == q .. " "
+            or n:find(" " .. q, 1, true) then
+            return true
+        end
     end
     return false
 end
@@ -2278,6 +2283,69 @@ conectar(bGuardar.MouseButton1Click, function()
     local r = hrp()
     if r then guardado = r.Position; nota("Guardado.") end
 end)
+secT("Traer jugadores a la base")
+local botonesJugador = {}
+local function traerJugador(player)
+    if not player then return end
+    task.spawn(function()
+        local char = player.Character
+        local r = hrp()
+        if not char or not r then
+            nota(player.Name .. " no tiene personaje ahora.")
+            return
+        end
+        local fogata = buscarDestino({ "mainfire", "campfire", "fireplace" })
+        local destino = (fogata and fogata.Position) or r.Position
+        destino = destino + Vector3.new(4, 3, 0)
+        local inicio, fin = remotesArrastre()
+        if inicio then
+            pcall(function() inicio:FireServer(refItem(char)) end)
+        end
+        task.wait(0.1)
+        pcall(function()
+            char:PivotTo(CFrame.new(destino))
+        end)
+        task.wait(0.3)
+        if fin then
+            pcall(function() fin:FireServer(refItem(char)) end)
+        end
+        local pos = posicionModelo(char)
+        if pos and distXZ(pos, destino) <= 12 then
+            nota(player.Name .. " está en la base.")
+        else
+            nota("No pude jalar a " .. player.Name
+                .. ": el servidor no deja mover jugadores vivos. "
+                .. "Si muere, lo revivo en la base.")
+        end
+    end)
+end
+for i = 1, 10 do
+    local b = btnT("Jugador " .. i, 32)
+    b.Visible = false
+    botonesJugador[i] = { boton = b, player = nil }
+    conectar(b.MouseButton1Click, function()
+        traerJugador(botonesJugador[i].player)
+    end)
+end
+task.spawn(function()
+    while gui.Parent do
+        local lista = {}
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= lp then table.insert(lista, player) end
+        end
+        for i, entrada in ipairs(botonesJugador) do
+            local player = lista[i]
+            entrada.player = player
+            if player then
+                entrada.boton.Text = "Traer a la base: " .. player.Name
+                entrada.boton.Visible = true
+            else
+                entrada.boton.Visible = false
+            end
+        end
+        task.wait(2)
+    end
+end)
 local bVolver = btnT("Volver a lo guardado")
 conectar(bVolver.MouseButton1Click, function()
     if guardado then ir(guardado) else nota("Nada guardado.") end
@@ -2291,9 +2359,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v32 · borré " .. clonesBorrados
+    nota("v33 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v32 · enemigos en paralelo, botín más rápido.")
+    nota("v33 · sin inodoros y jugadores a la base en TP.")
 end
-print("[VS99] v32 cargado")
+print("[VS99] v33 cargado")
