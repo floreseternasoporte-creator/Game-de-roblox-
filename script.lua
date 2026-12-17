@@ -1,6 +1,9 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v11 · Delta
---  Tandas apartadas · freno de zona · sin interrupciones
+--  VENICE SHOP · 99 NITF · v12 · Delta
+--  Sin lluvia: cantidad exacta, en fila, ya en el suelo.
+--  Escribes el numero (ej. 20), tocas CARNE y salen 20 carnes
+--  organizadas en fila frente a ti. Nada automatico, nada
+--  ilimitado: un toque = esa cantidad, una sola vez.
 --=============================================================
 
 if getgenv().VS99 then pcall(function() getgenv().VS99:Destroy() end) end
@@ -12,12 +15,62 @@ local Run     = game:GetService("RunService")
 local VU      = game:GetService("VirtualUser")
 local lp      = Players.LocalPlayer
 
-local S = { clon = false, real = true, autoReal = true, freno = true, altura = 0,
-            god = true, hambre = false, infJmp = false, speed = 16 }
-local MAX_ZONA = 30
-local activa, plantillas, cayendo, llovidos = {}, {}, {}, {}
-local cacheDestino, cacheItems, cacheRemotes, cacheRemotesT = nil, nil, nil, 0
-local bReal, bClonRef
+local S = { clon = false, real = true, god = true, hambre = false,
+            infJmp = false, speed = 16, cantidad = 20 }
+local MAX_CANTIDAD = 100   -- tope por toque, nunca ilimitado
+local MAX_POR_FILA = 25    -- 20 = una fila; mas de 25 sigue en filas detras
+local ESPACIADO    = 2.5   -- studs entre item e item
+local DISTANCIA    = 6     -- studs frente a ti donde empieza la fila
+
+local plantillas, puestos = {}, {}
+local cacheDestino, cacheItems, cacheRemotes, cacheRemotesT = {}, nil, nil, 0
+local generando = { activo = false, cancelar = false }
+local conexiones = {}
+local bReal, bClonRef, cajaCantidad, actualizarEstado
+local botonesItems = {}
+
+local function conectar(senal, fn)
+    local c = senal:Connect(fn)
+    table.insert(conexiones, c)
+    return c
+end
+
+local function hrp()
+    local c = lp.Character
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    local r = c and c:FindFirstChild("HumanoidRootPart")
+    if h and r and h.Health > 0 then return r end
+end
+
+--------------------------------------------------------------- VIDA (base)
+local origMaxHealth
+local function curar()
+    local c = lp.Character
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    if not h then return end
+    pcall(function()
+        if h.MaxHealth < 5000 then
+            if not origMaxHealth then origMaxHealth = h.MaxHealth end
+            h.MaxHealth = 5000
+        end
+        if h.Health < h.MaxHealth then h.Health = h.MaxHealth end
+        h.BreakJointsOnDeath = false
+    end)
+end
+
+local function restaurarVida()
+    local c = lp.Character
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    if not h then return end
+    pcall(function()
+        h:SetStateEnabled(Enum.HumanoidStateType.Dead, true)
+        if origMaxHealth and h.MaxHealth >= 5000 then
+            if h.Health > origMaxHealth then h.Health = origMaxHealth end
+            h.MaxHealth = origMaxHealth
+        end
+        h.BreakJointsOnDeath = true
+    end)
+end
 
 --------------------------------------------------------------- GUI
 local gui = Instance.new("ScreenGui")
@@ -25,6 +78,18 @@ gui.Name = "VS99"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = lp:WaitForChild("PlayerGui") end
 getgenv().VS99 = gui
+
+-- Al cerrar, se desconecta TODO: nada sigue vivo ni se duplica
+-- al volver a ejecutar el script.
+conectar(gui.Destroying, function()
+    generando.cancelar = true
+    for _, c in ipairs(conexiones) do pcall(function() c:Disconnect() end) end
+    conexiones = {}
+    restaurarVida()
+    local h = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+    if h and S.speed > 16 then pcall(function() h.WalkSpeed = 16 end) end
+    if getgenv().VS99 == gui then getgenv().VS99 = nil end
+end)
 
 local main = Instance.new("Frame")
 main.Size = UDim2.fromOffset(272, 440)
@@ -40,7 +105,8 @@ title.Size = UDim2.new(1, -40, 0, 26); title.Position = UDim2.fromOffset(12, 0)
 title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
-title.Text = "VENICE SHOP v11"; title.Parent = main
+title.Active = true
+title.Text = "VENICE SHOP v12"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -48,21 +114,29 @@ close.BackgroundColor3 = Color3.fromRGB(40, 40, 48); close.Text = "X"
 close.TextColor3 = Color3.fromRGB(255, 255, 255); close.Font = Enum.Font.GothamBold
 close.TextSize = 11; close.Parent = main
 Instance.new("UICorner", close).CornerRadius = UDim.new(0, 6)
-close.MouseButton1Click:Connect(function() gui:Destroy() end)
+conectar(close.MouseButton1Click, function() gui:Destroy() end)
 
 local drag, start
-title.InputBegan:Connect(function(i)
-    if i.UserInputType.Name:find("Touch") or i.UserInputType.Name:find("MouseButton1") then drag, start = true, i.Position end
+conectar(title.InputBegan, function(i)
+    if i.UserInputType == Enum.UserInputType.Touch
+        or i.UserInputType == Enum.UserInputType.MouseButton1 then
+        drag, start = true, i.Position
+    end
 end)
-UIS.InputChanged:Connect(function(i)
-    if drag and (i.UserInputType.Name:find("Touch") or i.UserInputType.Name:find("MouseMovement")) then
+conectar(UIS.InputChanged, function(i)
+    if drag and (i.UserInputType == Enum.UserInputType.Touch
+        or i.UserInputType == Enum.UserInputType.MouseMovement) then
         local d = i.Position - start
-        main.Position = UDim2.new(main.Position.X.Scale, main.Position.X.Offset + d.X, main.Position.Y.Scale, main.Position.Y.Offset + d.Y)
+        main.Position = UDim2.new(main.Position.X.Scale, main.Position.X.Offset + d.X,
+            main.Position.Y.Scale, main.Position.Y.Offset + d.Y)
         start = i.Position
     end
 end)
-UIS.InputEnded:Connect(function(i)
-    if i.UserInputType.Name:find("Touch") or i.UserInputType.Name:find("MouseButton1") then drag = false end
+conectar(UIS.InputEnded, function(i)
+    if i.UserInputType == Enum.UserInputType.Touch
+        or i.UserInputType == Enum.UserInputType.MouseButton1 then
+        drag = false
+    end
 end)
 
 local barra = Instance.new("Frame")
@@ -76,17 +150,28 @@ local area = Instance.new("Frame")
 area.Size = UDim2.new(1, -10, 1, -80); area.Position = UDim2.fromOffset(5, 54)
 area.BackgroundTransparency = 1; area.ClipsDescendants = true; area.Parent = main
 
+-- Una sola nota reutilizable (antes cada aviso creaba una etiqueta
+-- nueva y se apilaban unas encima de otras).
+local notaLabel = Instance.new("TextLabel")
+notaLabel.Size = UDim2.new(1, -16, 0, 24); notaLabel.Position = UDim2.new(0, 8, 1, -26)
+notaLabel.BackgroundTransparency = 1; notaLabel.Font = Enum.Font.Gotham
+notaLabel.TextSize = 10; notaLabel.TextWrapped = true
+notaLabel.TextColor3 = Color3.fromRGB(165, 165, 175)
+notaLabel.Visible = false; notaLabel.Parent = main
+local notaToken = 0
 local function nota(t)
     if not gui.Parent then return end
-    local n = Instance.new("TextLabel")
-    n.Size = UDim2.new(1, -16, 0, 24); n.Position = UDim2.new(0, 8, 1, -26)
-    n.BackgroundTransparency = 1; n.Font = Enum.Font.Gotham; n.TextSize = 10
-    n.TextWrapped = true; n.TextColor3 = Color3.fromRGB(165, 165, 175); n.Text = t
-    n.Parent = main
-    task.delay(3.4, function() if n.Parent then n:Destroy() end end)
+    notaToken = notaToken + 1
+    local mi = notaToken
+    notaLabel.Text = t
+    notaLabel.Visible = true
+    task.delay(4, function()
+        if notaToken == mi and notaLabel.Parent then notaLabel.Visible = false end
+    end)
 end
 
 local pestanas = {}
+local activarPestana
 local function crearPestana(nombre)
     local tb = Instance.new("TextButton")
     tb.Size = UDim2.new(1 / 4, -3, 1, 0)
@@ -124,18 +209,59 @@ local function crearPestana(nombre)
         ty = ty + (h or 28) + 5
         return b
     end
-    tb.MouseButton1Click:Connect(function()
-        for _, p in pairs(pestanas) do
-            p.f.Visible = false
-            p.b.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
-            p.b.TextColor3 = Color3.fromRGB(180, 180, 190)
+    -- Fila con etiqueta y caja editable (para escribir la cantidad).
+    local function caja(etiqueta, valor)
+        local l = Instance.new("TextLabel")
+        l.Size = UDim2.new(0.55, -8, 0, 30); l.Position = UDim2.fromOffset(8, ty)
+        l.BackgroundTransparency = 1; l.Font = Enum.Font.GothamMedium; l.TextSize = 11
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.TextColor3 = Color3.fromRGB(225, 225, 235); l.Text = etiqueta; l.Parent = f
+        local box = Instance.new("TextBox")
+        box.Size = UDim2.new(0.45, -14, 0, 30); box.Position = UDim2.new(0.55, 4, 0, ty)
+        box.BackgroundColor3 = Color3.fromRGB(31, 31, 39)
+        box.TextColor3 = Color3.fromRGB(255, 255, 255)
+        box.Font = Enum.Font.GothamBold; box.TextSize = 14
+        box.Text = valor; box.PlaceholderText = valor
+        box.ClearTextOnFocus = false; box.Parent = f
+        pcall(function() box.TextInputType = Enum.TextInputType.Number end)
+        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 7)
+        local borde = Instance.new("UIStroke", box)
+        borde.Color = Color3.fromRGB(60, 130, 255); borde.Thickness = 1
+        ty = ty + 35
+        return box
+    end
+    -- Fila de botones cortos (atajos de cantidad: 1, 5, 10, 20, 50).
+    local function filaBotones(etiquetas, alTocar)
+        local botones = {}
+        local ancho = 1 / #etiquetas
+        for i, et in ipairs(etiquetas) do
+            local b = Instance.new("TextButton")
+            b.Size = UDim2.new(ancho, -10, 0, 26)
+            b.Position = UDim2.new((i - 1) * ancho, 5, 0, ty)
+            b.BackgroundColor3 = Color3.fromRGB(31, 31, 39); b.Text = et
+            b.TextColor3 = Color3.fromRGB(225, 225, 235)
+            b.Font = Enum.Font.GothamBold; b.TextSize = 11; b.Parent = f
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
+            conectar(b.MouseButton1Click, function() alTocar(et, i) end)
+            botones[i] = b
         end
-        f.Visible = true
-        tb.BackgroundColor3 = Color3.fromRGB(45, 95, 190)
-        tb.TextColor3 = Color3.fromRGB(255, 255, 255)
-    end)
+        ty = ty + 31
+        return botones
+    end
+    conectar(tb.MouseButton1Click, function() activarPestana(nombre) end)
     pestanas[nombre] = { b = tb, f = f }
-    return sec, btn
+    return sec, btn, caja, filaBotones
+end
+
+activarPestana = function(nombre)
+    for n, p in pairs(pestanas) do
+        local activaTab = (n == nombre)
+        p.f.Visible = activaTab
+        p.b.BackgroundColor3 = activaTab and Color3.fromRGB(45, 95, 190)
+            or Color3.fromRGB(30, 30, 38)
+        p.b.TextColor3 = activaTab and Color3.fromRGB(255, 255, 255)
+            or Color3.fromRGB(180, 180, 190)
+    end
 end
 
 local function pintar(b, on)
@@ -145,35 +271,47 @@ end
 local function toggle(n, k, b)
     S[k] = not S[k]; pintar(b, S[k]); b.Text = n .. ": " .. (S[k] and "ON" or "OFF")
 end
-local function hrp()
-    local c = lp.Character
-    local h = c and c:FindFirstChildOfClass("Humanoid")
-    local r = c and c:FindFirstChild("HumanoidRootPart")
-    if h and r and h.Health > 0 then return r end
-end
 
 --------------------------------------------------------------- BASES
-local function moverModelo(m, destino)
-    pcall(function() m:PivotTo(CFrame.new(destino)) end)
-end
-
-local function buscarDestino(clave)
-    if cacheDestino[clave] and cacheDestino[clave].Parent then return cacheDestino[clave] end
-    local mapa = workspace:FindFirstChild("Map")
-    if not mapa then return end
-    for _, o in ipairs(mapa:GetDescendants()) do
-        if o:IsA("BasePart") and o.Name:lower():find(clave) then cacheDestino[clave] = o; return o end
+local function buscarDestino(claves)
+    local claveCache = claves[1]
+    if cacheDestino[claveCache] and cacheDestino[claveCache].Parent then
+        return cacheDestino[claveCache]
     end
+    local mapa = workspace:FindFirstChild("Map") or workspace
+    local mejor, mejorPrioridad
+    for _, o in ipairs(mapa:GetDescendants()) do
+        if o:IsA("BasePart") then
+            local n = o.Name:lower()
+            for prioridad, clave in ipairs(claves) do
+                if n:find(clave, 1, true) then
+                    if not mejor or prioridad < mejorPrioridad then
+                        mejor, mejorPrioridad = o, prioridad
+                    end
+                    break
+                end
+            end
+        end
+    end
+    if mejor then cacheDestino[claveCache] = mejor end
+    return mejor
 end
 
 local function carpetaItems()
     if cacheItems and cacheItems.Parent then return cacheItems end
+    cacheItems = nil
+    local exacta = workspace:FindFirstChild("Items")
+    if exacta and exacta:IsA("Folder") then cacheItems = exacta; return exacta end
     for _, o in ipairs(workspace:GetChildren()) do
-        if o:IsA("Folder") and o.Name:lower():find("item") then cacheItems = o; return o end
+        if o:IsA("Folder") and o.Name:lower():find("item", 1, true) then
+            cacheItems = o; return o
+        end
     end
 end
 
-local function sueloDebajo(pos)
+-- Suelo bajo un punto. referenciaY es tu altura: el rayo sale un poco
+-- por encima de ti, no 90 studs arriba (antes pegaba en copas de arbol).
+local function sueloDebajo(pos, referenciaY)
     local filtro = {}
     if lp.Character then table.insert(filtro, lp.Character) end
     local it = carpetaItems()
@@ -182,11 +320,12 @@ local function sueloDebajo(pos)
     params.FilterType = Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances = filtro
     params.IgnoreWater = false
-    local hit = workspace:Raycast(pos + Vector3.new(0, 90, 0), Vector3.new(0, -400, 0), params)
+    local origen = Vector3.new(pos.X, (referenciaY or pos.Y) + 30, pos.Z)
+    local hit = workspace:Raycast(origen, Vector3.new(0, -180, 0), params)
     if hit then return hit.Position, hit.Material end
 end
 
-local LLUVIA = {
+local ITEMS = {
     { k = "carne", t = "CARNE", p = { "Meat", "Morsel" } },
     { k = "zanahoria", t = "ZANAHORIA", p = { "Carrot" } },
     { k = "uvas", t = "UVAS", p = { "Grape" } },
@@ -194,11 +333,11 @@ local LLUVIA = {
     { k = "bayas", t = "BAYAS", p = { "Berry" } },
     { k = "pescado", t = "PESCADO", p = { "Fish" } },
     { k = "madera", t = "MADERA", p = { "Log" } },
-    { k = "carbon", t = "CARBON", p = { "Coal" } },
+    { k = "carbon", t = "CARBÓN", p = { "Coal" } },
     { k = "combustible", t = "COMBUSTIBLE", p = { "Fuel", "Oil" } },
     { k = "vendas", t = "VENDAS", p = { "Bandage" } },
-    { k = "botiquin", t = "BOTIQUIN", p = { "MedKit", "Med Kit" } },
-    { k = "municion", t = "MUNICION", p = { "Ammo" } },
+    { k = "botiquin", t = "BOTIQUÍN", p = { "MedKit", "Med Kit" } },
+    { k = "municion", t = "MUNICIÓN", p = { "Ammo" } },
 }
 
 local function coincide(nombre, patrones)
@@ -208,90 +347,76 @@ local function coincide(nombre, patrones)
     return false
 end
 
---------------------------------------------------------------- MODO LOCAL
-local function limpiarViejos()
-    while #llovidos > 300 do
-        local v = table.remove(llovidos, 1)
-        pcall(function() if v then v:Destroy() end end)
+local function posicionModelo(o)
+    if o:IsA("BasePart") then return o.Position end
+    if o:IsA("Model") then
+        local ok, pivote = pcall(function() return o:GetPivot() end)
+        if ok and pivote then return pivote.Position end
     end
 end
 
-local function buscarPlantilla(def, itens)
-    if plantillas[def.k] and plantillas[def.k].Parent then return plantillas[def.k] end
-    for _, o in ipairs(itens:GetChildren()) do
-        if o:IsA("Model") and o.PrimaryPart and coincide(o.Name, def.p) and not o:GetAttribute("VS99") then
-            plantillas[def.k] = o
-            return o
-        end
-    end
+local function distXZ(a, b)
+    return (Vector2.new(a.X, a.Z) - Vector2.new(b.X, b.Z)).Magnitude
 end
 
-local function soltarLocal(r, def, itens)
-    local base = r.Position
-    local puestos = 0
-    for _, o in ipairs(itens:GetChildren()) do
-        if puestos >= 5 then break end
-        if o:IsA("Model") and o.PrimaryPart and coincide(o.Name, def.p) then
-            if math.abs(o.PrimaryPart.Position.Y - base.Y) < 14 then
-                moverModelo(o, Vector3.new(base.X + math.random(-26, 26), base.Y + 40,
-                    base.Z + math.random(-26, 26)))
-                table.insert(cayendo, { m = o, y = base.Y + 1.2 })
-                puestos = puestos + 1
-            end
+-- Cuenta items reales cerca de un punto (sin contar mis clones locales).
+local function contarCerca(pos, radio)
+    local c = carpetaItems()
+    if not c then return 0 end
+    local n = 0
+    for _, o in ipairs(c:GetChildren()) do
+        if not o:GetAttribute("VS99") then
+            local p = posicionModelo(o)
+            if p and distXZ(p, pos) <= radio then n = n + 1 end
         end
     end
-    if puestos < 5 and S.clon then
-        local tpl = buscarPlantilla(def, itens)
-        if tpl then
-            for _ = 1, (5 - puestos) do
-                local c = tpl:Clone()
-                c:SetAttribute("VS99", true)
-                pcall(function() c:PivotTo(CFrame.new(base.X + math.random(-26, 26),
-                    base.Y + 40, base.Z + math.random(-26, 26))) end)
-                c.Parent = itens
-                table.insert(llovidos, c)
-                table.insert(cayendo, { m = c, y = base.Y + 1.2 })
-            end
-            limpiarViejos()
-        end
-    end
+    return n
 end
 
-task.spawn(function()
-    while gui.Parent do
-        local r = hrp()
-        local itens = carpetaItems()
-        if r and itens and not S.real then
-            for _, def in ipairs(LLUVIA) do
-                if activa[def.k] then pcall(soltarLocal, r, def, itens) end
-            end
-        end
-        task.wait(0.3)
+--------------------------------------------------------------- CANTIDAD
+local function fijarCantidad(n, avisar)
+    local numero = tonumber(n)
+    if not numero then numero = S.cantidad end
+    numero = math.floor(numero)
+    if numero < 1 then numero = 1 end
+    if numero > MAX_CANTIDAD then numero = MAX_CANTIDAD end
+    S.cantidad = numero
+    if cajaCantidad then cajaCantidad.Text = tostring(numero) end
+    for _, entrada in pairs(botonesItems) do
+        entrada.boton.Text = "PONER " .. numero .. " " .. entrada.titulo
     end
-end)
+    if avisar then nota("Cantidad: " .. numero .. " por toque.") end
+    return numero
+end
 
-task.spawn(function()
-    while gui.Parent do
-        local i = 1
-        while i <= #cayendo do
-            local e = cayendo[i]
-            local m = e.m
-            if m and m.Parent and m.PrimaryPart then
-                local pos = m.PrimaryPart.Position
-                if pos.Y <= e.y then
-                    pcall(function() m:PivotTo(CFrame.new(pos.X, e.y, pos.Z)) end)
-                    table.remove(cayendo, i)
-                else
-                    pcall(function() m:PivotTo(CFrame.new(pos.X, pos.Y - 3.5, pos.Z)) end)
-                    i = i + 1
-                end
-            else
-                table.remove(cayendo, i)
-            end
-        end
-        task.wait(0.03)
+--------------------------------------------------------------- FILA EN EL SUELO
+-- Posiciones exactas: fila centrada frente a ti, cada punto ya con la
+-- altura real del suelo debajo. Sin caida, sin azar.
+local function posicionesFila(r, cantidad)
+    local cf = r.CFrame
+    local frente = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+    if frente.Magnitude < 0.01 then frente = Vector3.new(0, 0, -1) else frente = frente.Unit end
+    local derecha = Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z)
+    if derecha.Magnitude < 0.01 then
+        derecha = Vector3.new(-frente.Z, 0, frente.X)
+    else
+        derecha = derecha.Unit
     end
-end)
+    local pisoBase = sueloDebajo(r.Position, r.Position.Y)
+    local yBase = pisoBase and pisoBase.Y or (r.Position.Y - 3)
+    local centro = r.Position + frente * DISTANCIA
+    local posiciones = {}
+    for i = 1, cantidad do
+        local fila = math.floor((i - 1) / MAX_POR_FILA)
+        local enEstaFila = math.min(MAX_POR_FILA, cantidad - fila * MAX_POR_FILA)
+        local indice = (i - 1) % MAX_POR_FILA + 1
+        local centroFila = centro + frente * (fila * ESPACIADO)
+        local p = centroFila + derecha * ((indice - (enEstaFila + 1) / 2) * ESPACIADO)
+        local piso = sueloDebajo(p, r.Position.Y)
+        posiciones[i] = Vector3.new(p.X, piso and piso.Y or yBase, p.Z)
+    end
+    return posiciones, frente
+end
 
 --------------------------------------------------------------- REMOTES
 local function todosRemotes()
@@ -317,115 +442,107 @@ local function filtrarRemotes(claves, limite)
 end
 
 local function buscarInventario(def)
-    for _, raiz in ipairs({ lp:FindFirstChild("Inventory"), lp:FindFirstChild("Backpack"), lp.Character }) do
+    for _, raiz in ipairs({ lp:FindFirstChild("Inventory"),
+        lp:FindFirstChild("Backpack"), lp.Character }) do
         if raiz then
             for _, o in ipairs(raiz:GetChildren()) do
-                if (o:IsA("Tool") or o:IsA("Model")) and coincide(o.Name, def.p) then return o end
+                if (o:IsA("Tool") or o:IsA("Model")) and coincide(o.Name, def.p) then
+                    return o
+                end
             end
         end
     end
 end
 
-local function distXZ(a, b)
-    return (Vector2.new(a.X, a.Z) - Vector2.new(b.X, b.Z)).Magnitude
-end
-
-local function contarCerca(pos, radio)
-    local c = carpetaItems()
-    if not c then return 0 end
-    local n = 0
-    for _, o in ipairs(c:GetChildren()) do
-        local p = o:IsA("Model") and o.PrimaryPart and o.PrimaryPart.Position
-        if p and distXZ(p, pos) <= radio then n = n + 1 end
-    end
-    return n
-end
-
-local function contarEnSuelo(piso, radio)
-    local c = carpetaItems()
-    if not c then return 0 end
-    local n = 0
-    for _, o in ipairs(c:GetChildren()) do
-        local p = o:IsA("Model") and o.PrimaryPart and o.PrimaryPart.Position
-        if p and distXZ(p, piso) <= radio and math.abs(p.Y - piso.Y) <= 15 then n = n + 1 end
-    end
-    return n
-end
-
 local dropRem, dropModo, giveRem
+local buscadoDrop, buscadoGive = false, false
 local MODOS = { "inst", "nombre", "inst1", "ingles" }
 
 local function argsDe(modo, inst, def)
     if modo == "inst" then return { inst }
     elseif modo == "nombre" then return { inst.Name }
     elseif modo == "inst1" then return { inst, 1 }
-    elseif modo == "ingles" then return { def.p[1] }
-    elseif modo == "clave" then return { def.k } end
+    elseif modo == "ingles" then return { def.p[1] } end
 end
 
 local function dispararRem(rem, args)
     pcall(function()
-        if rem:IsA("RemoteFunction") then rem:InvokeServer(unpack(args))
-        else rem:FireServer(unpack(args)) end
+        if rem:IsA("RemoteFunction") then rem:InvokeServer(table.unpack(args))
+        else rem:FireServer(table.unpack(args)) end
     end)
 end
 
-local function descubrirDrop()
-    local r = hrp(); if not r then return end
+-- Prueba remotes de soltar con UN item concreto. Ojo: si acierta,
+-- ese item de prueba queda soltado donde estas parado, por eso al
+-- poner en fila se le llama ya parado en el primer puesto de la fila
+-- y esa prueba cuenta como el primero, no como uno extra tirado.
+local function descubrirDrop(def)
+    buscadoDrop = true
+    local r = hrp()
+    local inst = def and buscarInventario(def)
+    if not r or not inst then
+        if actualizarEstado then actualizarEstado() end
+        return false
+    end
     local rems = filtrarRemotes({ "drop", "soltar", "tirar", "place", "colocar", "discard" }, 12)
     if #rems == 0 then rems = filtrarRemotes({ "item" }, 12) end
-    if #rems == 0 then return end
-    local probados = 0
-    for _, def in ipairs(LLUVIA) do
-        if probados >= 2 then break end
-        local inst = buscarInventario(def)
-        if inst then
-            probados = probados + 1
-            for _, rem in ipairs(rems) do
-                for _, modo in ipairs(MODOS) do
-                    local antes = contarCerca(r.Position, 22)
-                    dispararRem(rem, argsDe(modo, inst, def))
-                    task.wait(0.1)
-                    if contarCerca(r.Position, 22) > antes then
-                        dropRem, dropModo = rem, modo
-                        nota("DROP OK: " .. rem.Name .. " (" .. modo .. ")")
-                        return
-                    end
-                end
+    for _, rem in ipairs(rems) do
+        for _, modo in ipairs(MODOS) do
+            if generando.cancelar or not gui.Parent then return false end
+            local antes = contarCerca(r.Position, 10)
+            dispararRem(rem, argsDe(modo, inst, def))
+            task.wait(0.15)
+            if contarCerca(r.Position, 10) > antes then
+                dropRem, dropModo = rem, modo
+                nota("DROP OK: " .. rem.Name .. " (" .. modo .. ")")
+                if actualizarEstado then actualizarEstado() end
+                return true
+            end
+            -- el item pudo consumirse en un intento fallido: rebuscar
+            inst = buscarInventario(def)
+            if not inst then
+                if actualizarEstado then actualizarEstado() end
+                return false
             end
         end
     end
+    if actualizarEstado then actualizarEstado() end
+    return false
 end
 
-local function descubrirGive()
-    local rems = filtrarRemotes({ "give", "add", "obtener", "receive", "grant", "craft", "recoger", "pickup" }, 12)
-    if #rems == 0 then return end
-    local function cuentaInv()
-        local inv = lp:FindFirstChild("Inventory")
-        return inv and #inv:GetChildren() or 0
+local function descubrirGive(def)
+    buscadoGive = true
+    if not def or buscarInventario(def) then
+        if actualizarEstado then actualizarEstado() end
+        return giveRem ~= nil
     end
-    for _, def in ipairs(LLUVIA) do
-        local antes = cuentaInv()
-        for _, rem in ipairs(rems) do
-            for _, args in ipairs({ { def.p[1] }, { def.k }, { def.t } }) do
-                dispararRem(rem, args)
-                task.wait(0.1)
-                if cuentaInv() > antes then
-                    giveRem = rem
-                    nota("GIVE OK: " .. rem.Name)
-                    return
-                end
+    local rems = filtrarRemotes({ "give", "add", "obtener", "receive",
+        "grant", "craft", "recoger", "pickup" }, 12)
+    for _, rem in ipairs(rems) do
+        for _, args in ipairs({ { def.p[1] }, { def.k }, { def.t } }) do
+            if generando.cancelar or not gui.Parent then return false end
+            dispararRem(rem, args)
+            task.wait(0.15)
+            if buscarInventario(def) then
+                giveRem = rem
+                nota("GIVE OK: " .. rem.Name)
+                if actualizarEstado then actualizarEstado() end
+                return true
             end
         end
     end
+    if actualizarEstado then actualizarEstado() end
+    return false
 end
 
 local function rellenar(def)
-    if not giveRem then return false end
     if buscarInventario(def) then return true end
+    if not giveRem then descubrirGive(def) end
+    if buscarInventario(def) then return true end
+    if not giveRem then return false end
     for _, args in ipairs({ { def.p[1] }, { def.k }, { def.t } }) do
         dispararRem(giveRem, args)
-        task.wait(0.1)
+        task.wait(0.15)
         if buscarInventario(def) then return true end
     end
     return false
@@ -441,121 +558,236 @@ local function soltarUno(def)
     return true
 end
 
-local function hayActivos()
-    for _, def in ipairs(LLUVIA) do if activa[def.k] then return true end end
-    return false
-end
-
--- suelta una tanda en un punto aparte, UNA sola vez, y vuelve
-local function tanda()
-    local r = hrp(); if not r then return 0 end
-    local base = r.Position
-    local piso = sueloDebajo(base)
-    if not piso then nota("Sin piso debajo.") return 0 end
-    local destino = piso + Vector3.new(math.random(-10, 10), 0, math.random(-10, 10))
-    local pisoDestino = sueloDebajo(destino) or piso
-    pcall(function()
-        r.CFrame = CFrame.new(pisoDestino + Vector3.new(0, math.max(S.altura, 0) + 3, 0))
-        r.AssemblyLinearVelocity = Vector3.zero
-    end)
-    task.wait(0.08)
-    pcall(function() r.AssemblyLinearVelocity = Vector3.zero end)
-    local n = 0
-    for _, def in ipairs(LLUVIA) do
-        if activa[def.k] then
-            if buscarInventario(def) or rellenar(def) then
-                if soltarUno(def) then n = n + 1 end
-                task.wait(0.13)
-            end
+--------------------------------------------------------------- PONER EN FILA
+local function buscarPlantilla(def, raiz)
+    if plantillas[def.k] and plantillas[def.k].Parent
+        and not plantillas[def.k]:GetAttribute("VS99") then
+        return plantillas[def.k]
+    end
+    plantillas[def.k] = nil
+    for _, o in ipairs(raiz:GetChildren()) do
+        if o:IsA("Model") and coincide(o.Name, def.p) and not o:GetAttribute("VS99") then
+            plantillas[def.k] = o
+            return o
         end
     end
-    pcall(function()
-        r.CFrame = CFrame.new(base + Vector3.new(0, 3, 0))
-        r.AssemblyLinearVelocity = Vector3.zero
-    end)
-    return n
 end
 
-local function lluviaReal()
-    if not dropRem then return end
-    local r = hrp(); if not r then return end
-    if S.freno then
-        local cerca = contarCerca(r.Position, 32)
-        if cerca >= MAX_ZONA then nota("Zona llena (" .. cerca .. "). Agarra antes de seguir.") return end
+local function limpiarPuestos()
+    while #puestos > 300 do
+        local v = table.remove(puestos, 1)
+        pcall(function() if v then v:Destroy() end end)
     end
-    local n = tanda()
-    if n > 0 then nota("Tanda de " .. n .. " a un lado. Agárralas.") end
 end
 
-local intentos = 0
-task.spawn(function()
-    while gui.Parent do
-        if S.real and S.autoReal and hayActivos() then
-            if not dropRem then
-                intentos = intentos + 1
-                pcall(descubrirDrop)
-                if not giveRem and intentos == 1 then pcall(descubrirGive) end
-                if not dropRem and intentos >= 2 then
-                    S.real = false; S.clon = true
-                    if bReal then pintar(bReal, false); bReal.Text = "MODO REAL: OFF (sin remote)" end
-                    if bClonRef then pintar(bClonRef, true); bClonRef.Text = "Modo local: ON" end
-                    nota("Sin remote de drop: pasé a modo local automático.")
+-- Modo local: clona exactamente la cantidad pedida, ya puesta en el
+-- suelo en fila. No mueve items reales del mapa (antes los robaba
+-- de donde estuvieran y los dejaba caer al azar).
+local function ponerLocal(def, cantidad)
+    local r = hrp()
+    if not r then return 0, "Sin personaje." end
+    local itens = carpetaItems()
+    local tpl = buscarPlantilla(def, itens or workspace)
+    if not tpl and itens then tpl = buscarPlantilla(def, workspace) end
+    if not tpl then
+        return 0, "No hay " .. def.t .. " en el mapa para copiar en modo local. "
+            .. "Acércate a uno que esté en el suelo y reintenta."
+    end
+    local posiciones, frente = posicionesFila(r, cantidad)
+    local pivoteTpl = tpl:GetPivot()
+    local okCaja, cajaCf, cajaSize = pcall(function() return tpl:GetBoundingBox() end)
+    if not okCaja then cajaCf, cajaSize = pivoteTpl, Vector3.new(1, 1, 1) end
+    local offset = pivoteTpl.Position - cajaCf.Position
+    local look = Vector3.new(pivoteTpl.LookVector.X, 0, pivoteTpl.LookVector.Z)
+    if look.Magnitude < 0.01 then look = frente else look = look.Unit end
+    local count = 0
+    for i, pos in ipairs(posiciones) do
+        if generando.cancelar or not gui.Parent then break end
+        local ok = pcall(function()
+            local c = tpl:Clone()
+            c:SetAttribute("VS99", true)
+            for _, d in ipairs(c:GetDescendants()) do
+                if d:IsA("BasePart") then
+                    d.Anchored = true
+                    d.CanCollide = false
+                elseif d:IsA("ProximityPrompt") then
+                    d.Enabled = false
                 end
-            else
-                pcall(lluviaReal)
             end
-        end
-        task.wait(7)
+            local destino = Vector3.new(pos.X + offset.X,
+                pos.Y + cajaSize.Y / 2 + offset.Y + 0.05, pos.Z + offset.Z)
+            c:PivotTo(CFrame.lookAt(destino, destino + look))
+            c.Parent = itens or workspace
+            table.insert(puestos, c)
+        end)
+        if ok then count = count + 1 end
+        if i % 10 == 0 then task.wait() end
     end
-end)
+    limpiarPuestos()
+    if count < cantidad and generando.cancelar then return count, "Cancelado." end
+    return count
+end
 
---------------------------------------------------------------- VIDA
-local function curar()
-    local c = lp.Character
-    local h = c and c:FindFirstChildOfClass("Humanoid")
-    if not h then return end
-    pcall(function()
-        if h.MaxHealth < 5000 then h.MaxHealth = 5000 end
-        if h.Health < h.MaxHealth then h.Health = h.MaxHealth end
-        h.BreakJointsOnDeath = false
+-- Modo real: suelta exactamente la cantidad pedida, puesto por
+-- puesto de la fila, y te devuelve a donde estabas. Si el servidor
+-- deja de confirmar, para y dice cuantos salieron de verdad.
+local function ponerReal(def, cantidad)
+    local r = hrp()
+    if not r then return 0, "Sin personaje." end
+    if not buscarInventario(def) and not rellenar(def) then
+        return 0, "No tienes " .. def.t .. " y no pude rellenar el inventario."
+    end
+    local baseCF = r.CFrame
+    local posiciones, frente = posicionesFila(r, cantidad)
+    local count, inicio, motivo = 0, 1, nil
+
+    local function volver()
+        local rr = hrp()
+        if rr then
+            pcall(function()
+                rr.CFrame = baseCF
+                rr.AssemblyLinearVelocity = Vector3.zero
+                rr.AssemblyAngularVelocity = Vector3.zero
+            end)
+        end
+    end
+    local function irAPuesto(pos)
+        local rr = hrp()
+        if not rr then return false end
+        local destino = pos + Vector3.new(0, 3.2, 0)
+        pcall(function()
+            rr.CFrame = CFrame.lookAt(destino, destino + frente)
+            rr.AssemblyLinearVelocity = Vector3.zero
+            rr.AssemblyAngularVelocity = Vector3.zero
+        end)
+        return true
+    end
+
+    if not dropRem then
+        -- La prueba del remote se hace ya en el primer puesto:
+        -- si acierta, ese item ES el primero de la fila.
+        if not irAPuesto(posiciones[1]) then return 0, "Sin personaje." end
+        task.wait(0.12)
+        if not descubrirDrop(def) then
+            volver()
+            return 0, "No encontré el remote de soltar. Prueba el modo local."
+        end
+        count, inicio = 1, 2
+    end
+
+    for i = inicio, cantidad do
+        if generando.cancelar then motivo = "Cancelado."; break end
+        if not gui.Parent then motivo = "Panel cerrado."; break end
+        if not buscarInventario(def) and not rellenar(def) then
+            motivo = "Se acabó " .. def.t .. " en el inventario."
+            break
+        end
+        local pos = posiciones[i]
+        local hayCarpeta = carpetaItems() ~= nil
+        local antes = hayCarpeta and contarCerca(pos, 8) or nil
+        if not irAPuesto(pos) then motivo = "Sin personaje."; break end
+        task.wait(0.12)
+        if not soltarUno(def) then
+            motivo = "No pude soltar " .. def.t .. "."
+            break
+        end
+        if antes ~= nil then
+            local verificado = false
+            for _ = 1, 10 do
+                task.wait(0.05)
+                if contarCerca(pos, 8) > antes then verificado = true; break end
+            end
+            if not verificado then
+                motivo = "El servidor no confirmó la puesta."
+                break
+            end
+        else
+            task.wait(0.15)
+        end
+        count = count + 1
+    end
+    volver()
+    return count, motivo
+end
+
+local function ponerItems(def)
+    if generando.activo then
+        nota("Ya estoy poniendo ítems. Espera o toca CANCELAR.")
+        return
+    end
+    local cantidad = S.cantidad
+    generando.activo = true
+    generando.cancelar = false
+    nota("Poniendo " .. cantidad .. " " .. def.t .. " en fila...")
+    task.spawn(function()
+        local ok, count, motivo = pcall(function()
+            if S.real then return ponerReal(def, cantidad) end
+            return ponerLocal(def, cantidad)
+        end)
+        generando.activo = false
+        if not ok then
+            print("[VS99] error poniendo " .. def.t .. ":", count)
+            nota("Error poniendo " .. def.t .. ". Mira la consola (F9).")
+            return
+        end
+        count = count or 0
+        if count >= cantidad then
+            nota("Listo: " .. count .. " " .. def.t .. " en fila en el suelo."
+                .. (S.real and "" or " (solo tú los ves)"))
+        elseif count > 0 then
+            local resto = cantidad - count
+            local extra = ""
+            if not generando.cancelar then
+                fijarCantidad(resto, false)
+                extra = " Dejé la cantidad en " .. resto .. " para completar."
+            end
+            nota("Puse " .. count .. " de " .. cantidad .. " " .. def.t .. ". "
+                .. (motivo or "") .. extra)
+        else
+            nota(motivo or ("No salió ningún " .. def.t .. "."))
+        end
     end)
 end
 
-Run.Heartbeat:Connect(function()
+--------------------------------------------------------------- VIDA (bucles)
+conectar(Run.Heartbeat, function()
     if S.god then curar() end
 end)
 
-lp.CharacterAdded:Connect(function(ch)
+conectar(lp.CharacterAdded, function(ch)
     task.wait(0.4)
+    if not gui.Parent then return end
     local h = ch:FindFirstChildOfClass("Humanoid")
-    if h then
+    if h and S.god then
         pcall(function() h:SetStateEnabled(Enum.HumanoidStateType.Dead, false) end)
-        if S.god then curar() end
+        curar()
     end
 end)
 
-if lp.Character then
+if lp.Character and S.god then
     local h = lp.Character:FindFirstChildOfClass("Humanoid")
-    if h then pcall(function() h:SetStateEnabled(Enum.HumanoidStateType.Dead, false) end) end
+    if h then
+        pcall(function() h:SetStateEnabled(Enum.HumanoidStateType.Dead, false) end)
+        curar()
+    end
 end
 
 task.spawn(function()
     while gui.Parent do
         if S.hambre then
             pcall(function()
-                for _, raiz in ipairs({ lp, lp:FindFirstChildOfClass("PlayerGui") }) do
-                    if raiz then
-                        for _, o in ipairs(raiz:GetDescendants()) do
-                            if o:IsA("NumberValue") or o:IsA("IntValue") then
-                                local n = o.Name:lower()
-                                if n:find("hunger") or n:find("hambre") or n:find("food") then o.Value = 100 end
-                            end
+                for _, o in ipairs(lp:GetDescendants()) do
+                    if o:IsA("NumberValue") or o:IsA("IntValue") then
+                        local n = o.Name:lower()
+                        if n:find("hunger", 1, true) or n:find("hambre", 1, true)
+                            or n:find("food", 1, true) then
+                            o.Value = 100
                         end
                     end
                 end
             end)
         end
-        task.wait(0.3)
+        task.wait(0.5)
     end
 end)
 
@@ -567,113 +799,100 @@ task.spawn(function()
     end
 end)
 
---------------------------------------------------------------- PESTAÑA LLUVIA
-local secL, btnL = crearPestana("Lluvia")
-local estado = secL("drop: -- · give: --")
+--------------------------------------------------------------- PESTANA ITEMS
+local secL, btnL, cajaL, filaL = crearPestana("Items")
+local estado = secL("drop: sin buscar · give: sin buscar")
+actualizarEstado = function()
+    estado.Text = "DROP: " .. (dropRem and "OK" or (buscadoDrop and "NO" or "sin buscar"))
+        .. " · GIVE: " .. (giveRem and "OK" or (buscadoGive and "NO" or "sin buscar"))
+    estado.TextColor3 = dropRem and Color3.fromRGB(80, 200, 120)
+        or Color3.fromRGB(200, 90, 90)
+end
 
-bReal = btnL("MODO REAL (todos ven): ON", 34)
-pintar(bReal, true)
-bReal.MouseButton1Click:Connect(function()
-    S.real = not S.real
+local function pintarModos()
     pintar(bReal, S.real)
     bReal.Text = "MODO REAL (todos ven): " .. (S.real and "ON" or "OFF")
-    if S.real then
-        S.clon = false
-        if bClonRef then pintar(bClonRef, false); bClonRef.Text = "Modo local: OFF" end
-        if not dropRem then task.spawn(descubrirDrop) end
-    end
-end)
-
-local bAuto = btnL("Auto lluvia (7s): ON", 26)
-pintar(bAuto, true)
-bAuto.MouseButton1Click:Connect(function() toggle("Auto lluvia", "autoReal", bAuto) end)
-local bTanda = btnL("SOLTAR UNA TANDA AHORA", 30)
-bTanda.MouseButton1Click:Connect(function()
-    if not dropRem then nota("Sin remote de drop.") return end
-    if not hayActivos() then nota("No hay ítems activos.") return end
-    local n = tanda()
-    nota(n > 0 and ("Tanda de " .. n .. " a un lado.") or "No salió nada.")
-end)
-local bFreno = btnL("Freno de zona (30): ON", 26)
-pintar(bFreno, true)
-bFreno.MouseButton1Click:Connect(function() toggle("Freno de zona", "freno", bFreno) end)
-
-local ALTURAS = { 0, 8, 30 }
-local idxAlt = 1
-local bAltura = btnL("Caída: al ras del piso", 28)
-bAltura.MouseButton1Click:Connect(function()
-    idxAlt = (idxAlt % #ALTURAS) + 1
-    S.altura = ALTURAS[idxAlt]
-    bAltura.Text = "Caída: " .. (S.altura == 0 and "al ras del piso" or (S.altura .. " studs"))
-end)
-
-secL("Qué cae")
-local botonesLluvia = {}
-for i, def in ipairs(LLUVIA) do
-    local b = btnL(def.t .. ": OFF")
-    botonesLluvia[def.k] = b
-    if i <= 3 then activa[def.k] = true; pintar(b, true); b.Text = def.t .. ": ON" end
-    b.MouseButton1Click:Connect(function()
-        activa[def.k] = not activa[def.k]
-        pintar(b, activa[def.k])
-        b.Text = def.t .. ": " .. (activa[def.k] and "ON" or "OFF")
-    end)
+    pintar(bClonRef, S.clon)
+    bClonRef.Text = "Modo local (solo tú): " .. (S.clon and "ON" or "OFF")
 end
-local bQuitar = btnL("Apagar TODA la lluvia", 28)
-bQuitar.MouseButton1Click:Connect(function()
-    for k in pairs(activa) do activa[k] = false end
-    for k, b in pairs(botonesLluvia) do pintar(b, false); b.Text = k:upper() .. ": OFF" end
-    for _, o in ipairs(llovidos) do pcall(function() o:Destroy() end) end
-    llovidos, cayendo = {}, {}
-    nota("Lluvia apagada.")
+
+bReal = btnL("MODO REAL (todos ven): ON", 34)
+bClonRef = btnL("Modo local (solo tú): OFF", 26)
+pintarModos()
+conectar(bReal.MouseButton1Click, function()
+    S.real = true; S.clon = false; pintarModos()
 end)
-local bLimpiar = btnL("Borrar items lejanos (local)", 28)
-bLimpiar.MouseButton1Click:Connect(function()
-    local r = hrp(); local c = carpetaItems()
-    if not r or not c then return end
+conectar(bClonRef.MouseButton1Click, function()
+    S.clon = true; S.real = false; pintarModos()
+end)
+
+secL("Cantidad exacta por toque")
+cajaCantidad = cajaL("Cantidad", tostring(S.cantidad))
+conectar(cajaCantidad.FocusLost, function() fijarCantidad(cajaCantidad.Text, true) end)
+filaL({ "1", "5", "10", "20", "50" }, function(et) fijarCantidad(et, true) end)
+
+secL("Toca y salen en fila frente a ti")
+for _, def in ipairs(ITEMS) do
+    local b = btnL("PONER " .. S.cantidad .. " " .. def.t)
+    botonesItems[def.k] = { boton = b, titulo = def.t }
+    conectar(b.MouseButton1Click, function() ponerItems(def) end)
+end
+
+local bCancelar = btnL("CANCELAR lo que estoy poniendo", 28)
+conectar(bCancelar.MouseButton1Click, function()
+    if generando.activo then
+        generando.cancelar = true
+        nota("Cancelando...")
+    else
+        nota("No estoy poniendo nada.")
+    end
+end)
+local bBorrar = btnL("Borrar los que puse en local", 28)
+conectar(bBorrar.MouseButton1Click, function()
     local n = 0
-    for _, o in ipairs(c:GetChildren()) do
-        local p = o:IsA("Model") and o.PrimaryPart and o.PrimaryPart.Position
-        if p and distXZ(p, r.Position) > 45 then o:Destroy(); n = n + 1 end
+    for _, o in ipairs(puestos) do
+        pcall(function() o:Destroy() end)
+        n = n + 1
     end
-    nota("Borrados " .. n .. " lejanos.")
-end)
-bClonRef = btnL("Modo local: OFF", 26)
-bClonRef.MouseButton1Click:Connect(function()
-    toggle("Modo local", "clon", bClonRef)
-    if S.clon and S.real then
-        S.real = false; pintar(bReal, false); bReal.Text = "MODO REAL (todos ven): OFF"
-    end
+    puestos = {}
+    nota(n > 0 and ("Borrados " .. n .. " locales.")
+        or "No hay ítems locales puestos. Los reales se recogen a mano.")
 end)
 
-task.spawn(function()
-    while gui.Parent do
-        estado.Text = "drop: " .. (dropRem and "OK" or "NO") .. " · give: " .. (giveRem and "OK" or "NO")
-        estado.TextColor3 = (dropRem and Color3.fromRGB(80, 200, 120) or Color3.fromRGB(200, 90, 90))
-        task.wait(1)
-    end
-end)
-
---------------------------------------------------------------- PESTAÑA VIDA
+--------------------------------------------------------------- PESTANA VIDA
 local secS, btnS = crearPestana("Vida")
 secS("Supervivencia")
 local bGod = btnS("Nunca morir: ON")
 pintar(bGod, true)
-bGod.MouseButton1Click:Connect(function() toggle("Nunca morir", "god", bGod) end)
+conectar(bGod.MouseButton1Click, function()
+    toggle("Nunca morir", "god", bGod)
+    if S.god then
+        local h = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+        if h then
+            pcall(function() h:SetStateEnabled(Enum.HumanoidStateType.Dead, false) end)
+        end
+        curar()
+    else
+        restaurarVida()
+    end
+end)
 local bCurar = btnS("Curarme ya (lleno)", 28)
-bCurar.MouseButton1Click:Connect(function()
+conectar(bCurar.MouseButton1Click, function()
     curar(); task.wait(0.1); curar()
     local h = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
-    nota(h and ("Vida: " .. math.floor(h.Health) .. "/" .. math.floor(h.MaxHealth)) or "Sin personaje.")
+    nota(h and ("Vida: " .. math.floor(h.Health) .. "/" .. math.floor(h.MaxHealth))
+        or "Sin personaje.")
 end)
 local bHambre = btnS("Hambre congelada: OFF")
-bHambre.MouseButton1Click:Connect(function() toggle("Hambre congelada", "hambre", bHambre) end)
+conectar(bHambre.MouseButton1Click, function()
+    toggle("Hambre congelada", "hambre", bHambre)
+end)
 local bJump = btnS("Salto infinito: OFF")
-bJump.MouseButton1Click:Connect(function() toggle("Salto infinito", "infJmp", bJump) end)
+conectar(bJump.MouseButton1Click, function() toggle("Salto infinito", "infJmp", bJump) end)
 
 secS("Velocidad")
 local bSpeed = btnS("Velocidad: 16")
-bSpeed.MouseButton1Click:Connect(function()
+conectar(bSpeed.MouseButton1Click, function()
     S.speed = (S.speed >= 800) and 16 or (S.speed < 60 and S.speed + 44 or S.speed * 2)
     if S.speed > 800 then S.speed = 800 end
     bSpeed.Text = "Velocidad: " .. S.speed
@@ -681,109 +900,160 @@ bSpeed.MouseButton1Click:Connect(function()
     if h then h.WalkSpeed = S.speed end
 end)
 
-UIS.JumpRequest:Connect(function()
+conectar(UIS.JumpRequest, function()
     if not S.infJmp then return end
     local h = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
     if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
 end)
 
---------------------------------------------------------------- PESTAÑA SERVER
+--------------------------------------------------------------- PESTANA SERVER
 local secV, btnV = crearPestana("Server")
 secV("Estado")
 local bDiag = btnV("Diagnóstico remotes (F9)", 28)
-bDiag.MouseButton1Click:Connect(function()
+conectar(bDiag.MouseButton1Click, function()
     print("===== [VS99] REMOTES =====")
     for _, o in ipairs(todosRemotes()) do print(o.ClassName, o.Name) end
     print("===== fin =====")
     nota("Lista impresa en la consola (F9).")
 end)
-local bDrop = btnV("Buscar remote de DROP", 28)
-bDrop.MouseButton1Click:Connect(function() task.spawn(descubrirDrop) end)
+local bDrop = btnV("Buscar remote de DROP (suelta 1)", 28)
+conectar(bDrop.MouseButton1Click, function()
+    if generando.activo then nota("Espera a que termine lo que estoy poniendo.") return end
+    local def
+    for _, d in ipairs(ITEMS) do
+        if buscarInventario(d) then def = d; break end
+    end
+    if not def then
+        nota("Ten un ítem en el inventario para probar el drop.")
+        return
+    end
+    nota("Probando drop con " .. def.t .. " (suelta 1 aquí)...")
+    task.spawn(function()
+        local ok = descubrirDrop(def)
+        nota(ok and "DROP encontrado." or "No encontré el remote de drop.")
+    end)
+end)
+local idxPrueba = 1
 local bGive = btnV("Buscar remote de GIVE", 28)
-bGive.MouseButton1Click:Connect(function() task.spawn(descubrirGive) end)
+conectar(bGive.MouseButton1Click, function()
+    local def = ITEMS[idxPrueba]
+    if buscarInventario(def) then
+        nota("Ya tienes " .. def.t .. ". Elige abajo un ítem que no tengas.")
+        return
+    end
+    nota("Probando give de " .. def.t .. "...")
+    task.spawn(function()
+        local ok = descubrirGive(def)
+        nota(ok and "GIVE encontrado." or "No encontré el remote de give.")
+    end)
+end)
 local bPiso = btnV("Comprobar piso debajo de mí", 28)
-bPiso.MouseButton1Click:Connect(function()
+conectar(bPiso.MouseButton1Click, function()
     local r = hrp(); if not r then return end
-    local p, mat = sueloDebajo(r.Position)
-    if p then nota("Piso a " .. math.floor(r.Position.Y - p.Y) .. " studs · " .. tostring(mat))
-    else nota("NO hay piso debajo: aquí se pierden los items.") end
+    local p, mat = sueloDebajo(r.Position, r.Position.Y)
+    if p then
+        nota("Piso a " .. math.floor(r.Position.Y - p.Y) .. " studs · " .. tostring(mat))
+    else
+        nota("NO hay piso debajo: aquí se pierden los items.")
+    end
 end)
 
 secV("Pruebas")
-local idxPrueba = 1
-local bElegir = btnV("Ítem: " .. LLUVIA[1].t, 26)
-bElegir.MouseButton1Click:Connect(function()
-    idxPrueba = (idxPrueba % #LLUVIA) + 1
-    bElegir.Text = "Ítem: " .. LLUVIA[idxPrueba].t
+local bElegir = btnV("Ítem: " .. ITEMS[1].t, 26)
+conectar(bElegir.MouseButton1Click, function()
+    idxPrueba = (idxPrueba % #ITEMS) + 1
+    bElegir.Text = "Ítem: " .. ITEMS[idxPrueba].t
 end)
-local bProbar = btnV("Soltar 1 al piso y revisar agarre", 32)
-bProbar.MouseButton1Click:Connect(function()
-    local def = LLUVIA[idxPrueba]
+local bProbar = btnV("Soltar 1 aquí y revisar agarre", 32)
+conectar(bProbar.MouseButton1Click, function()
+    local def = ITEMS[idxPrueba]
     if not dropRem then nota("Primero busca el remote de DROP.") return end
-    local r = hrp(); if not r then return end
-    local piso = sueloDebajo(r.Position)
-    if not piso then nota("No hay piso debajo.") return end
-    if not (buscarInventario(def) or rellenar(def)) then nota("No tengo " .. def.t .. ".") return end
-    local c = carpetaItems(); local previos = {}
+    if not hrp() then return end
+    if not (buscarInventario(def) or rellenar(def)) then
+        nota("No tengo " .. def.t .. ".")
+        return
+    end
+    local c = carpetaItems()
+    local previos = {}
     if c then for _, o in ipairs(c:GetChildren()) do previos[o] = true end end
-    pcall(function() r.CFrame = CFrame.new(piso + Vector3.new(2, 3, 2)) end)
-    task.wait(0.1)
     soltarUno(def)
     task.wait(0.6)
-    pcall(function() r.CFrame = CFrame.new(piso + Vector3.new(0, 3, 0)) end)
     local nuevos = {}
-    if c then for _, o in ipairs(c:GetChildren()) do if not previos[o] then table.insert(nuevos, o) end end end
+    if c then
+        for _, o in ipairs(c:GetChildren()) do
+            if not previos[o] then table.insert(nuevos, o) end
+        end
+    end
     if #nuevos == 0 then nota("No apareció nada: remote incorrecto.") return end
     local o = nuevos[1]
     local prompts = 0
-    for _, d in ipairs(o:GetDescendants()) do if d:IsA("ProximityPrompt") then prompts = prompts + 1 end end
+    for _, d in ipairs(o:GetDescendants()) do
+        if d:IsA("ProximityPrompt") then prompts = prompts + 1 end
+    end
     local attrs = {}
-    pcall(function() for k, v in pairs(o:GetAttributes()) do table.insert(attrs, k .. "=" .. tostring(v)) end end)
-    print("[VS99] soltado:", o.Name, "prompts:", prompts, "attrs:", table.concat(attrs, ", "))
-    nota("Salió " .. o.Name .. " · prompts: " .. prompts .. (#attrs > 0 and (" · " .. table.concat(attrs, ", ")) or ""))
+    pcall(function()
+        for k, v in pairs(o:GetAttributes()) do
+            table.insert(attrs, k .. "=" .. tostring(v))
+        end
+    end)
+    print("[VS99] soltado:", o.Name, "prompts:", prompts,
+        "attrs:", table.concat(attrs, ", "))
+    nota("Salió " .. o.Name .. " · prompts: " .. prompts
+        .. (#attrs > 0 and (" · " .. table.concat(attrs, ", ")) or ""))
 end)
-local bRellenar = btnV("Rellenar inventario", 26)
-bRellenar.MouseButton1Click:Connect(function()
-    if not giveRem then nota("Primero busca el remote de GIVE.") return end
-    local n = 0
-    for _, def in ipairs(LLUVIA) do if rellenar(def) then n = n + 1 end end
-    nota("Rellenados " .. n .. ".")
+local bRellenar = btnV("Rellenar ítem elegido", 26)
+conectar(bRellenar.MouseButton1Click, function()
+    local def = ITEMS[idxPrueba]
+    task.spawn(function()
+        nota(rellenar(def) and ("Tienes " .. def.t .. ".")
+            or ("No pude rellenar " .. def.t .. "."))
+    end)
 end)
 
---------------------------------------------------------------- PESTAÑA TP
+--------------------------------------------------------------- PESTANA TP
 local secT, btnT = crearPestana("TP")
 local function ir(pos)
     local r = hrp(); if not r then return end
-    r.CFrame = CFrame.new(pos + Vector3.new(0, 4, 0))
+    local destino = pos + Vector3.new(0, 4, 0)
+    local look = Vector3.new(r.CFrame.LookVector.X, 0, r.CFrame.LookVector.Z)
+    if look.Magnitude < 0.01 then look = Vector3.new(0, 0, -1) else look = look.Unit end
+    r.CFrame = CFrame.lookAt(destino, destino + look)
+    r.AssemblyLinearVelocity = Vector3.zero
 end
 local guardado
 secT("Lugares")
 local bFuego = btnT("Ir a la fogata")
-bFuego.MouseButton1Click:Connect(function()
-    local d = buscarDestino("fire")
+conectar(bFuego.MouseButton1Click, function()
+    local d = buscarDestino({ "campfire", "fireplace", "fogata", "fire" })
     if d then ir(d.Position) else nota("No encontré fogata.") end
 end)
 local bSpawn = btnT("Ir al spawn")
-bSpawn.MouseButton1Click:Connect(function()
-    local sp = workspace:FindFirstChild("SpawnLocation")
-    if sp and sp:IsA("BasePart") then ir(sp.Position) else nota("No encontré spawn.") end
+conectar(bSpawn.MouseButton1Click, function()
+    local sp = workspace:FindFirstChildOfClass("SpawnLocation")
+    if not sp then
+        for _, o in ipairs(workspace:GetDescendants()) do
+            if o:IsA("SpawnLocation") then sp = o; break end
+        end
+    end
+    if sp then ir(sp.Position) else nota("No encontre spawn.") end
 end)
 local bGuardar = btnT("Guardar posición")
-bGuardar.MouseButton1Click:Connect(function()
-    local r = hrp(); if r then guardado = r.Position; nota("Guardado.") end
+conectar(bGuardar.MouseButton1Click, function()
+    local r = hrp()
+    if r then guardado = r.Position; nota("Guardado.") end
 end)
 local bVolver = btnT("Volver a lo guardado")
-bVolver.MouseButton1Click:Connect(function()
+conectar(bVolver.MouseButton1Click, function()
     if guardado then ir(guardado) else nota("Nada guardado.") end
 end)
 
 --------------------------------------------------------------- arranque
-pestanas["Lluvia"].b.MouseButton1Click:Fire()
-lp.Idled:Connect(function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
-task.spawn(function()
-    task.wait(1.5)
-    pcall(descubrirDrop)
-    pcall(descubrirGive)
-end)
-nota("v11 cargado · tanda aparte, sin interrupciones.")
-print("[VS99] v11 cargado")
+-- Antes esto era MouseButton1Click:Fire(), que en Roblox da error y
+-- mataba el script justo aqui: ninguna pestana se veia.
+activarPestana("Items")
+actualizarEstado()
+conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
+-- Ya no se buscan remotes solos al cargar (soltaba items de prueba
+-- sin pedirlo): se buscan la primera vez que pones algo en modo real.
+nota("v12 · escribe la cantidad y toca el ítem. Sin lluvia.")
+print("[VS99] v12 cargado")
