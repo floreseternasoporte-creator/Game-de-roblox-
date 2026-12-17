@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v30 · Delta
+--  VENICE SHOP · 99 NITF · v31 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v30"; title.Parent = main
+title.Text = "VENICE SHOP v31"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -905,6 +905,27 @@ generarSegunTipo = function(def, faltan)
                 task.wait(0.15)
             end
         end
+    elseif def.k == "bayas" or def.k == "uvas" or def.k == "pastel"
+        or def.k == "pescado" then
+        -- Cosechar arbustos, parcelas y estanques con su prompt real
+        local cosechados = 0
+        for _, o in ipairs(workspace:GetDescendants()) do
+            if generando.cancelar or not gui.Parent then break end
+            local nombre = (o.Name or ""):lower()
+            if o:IsA("Model") and (coincide(o.Name, def.p)
+                or nombre:find("bush", 1, true)
+                or nombre:find("farm plot", 1, true)
+                or nombre:find("pond", 1, true)) then
+                local prompt = promptDe(o,
+                    { "harvest", "pick", "take", "fish", "cosech", "agarr" })
+                if prompt and dispararPrompt(prompt) then
+                    cosechados = cosechados + 1
+                end
+            end
+        end
+        registrar(def.t .. ": cosechados " .. cosechados .. " puntos.")
+        abrirCofresCargados(true)
+        task.wait(0.3)
     elseif def.k == "zanahoria" then
         -- Cosechar zanahorias silvestres y de parcelas con su prompt
         for _, o in ipairs(workspace:GetDescendants()) do
@@ -2263,9 +2284,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v30 · borré " .. clonesBorrados
+    nota("v31 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v30 · conteos reales en Log, nada de generar en silencio.")
+    nota("v31 · bayas, uvas, pastel y pescado con fuente real.")
 end
-print("[VS99] v30 cargado")
+print("[VS99] v31 cargado")
