@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v35 · Delta
+--  VENICE SHOP · 99 NITF · v36 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v35"; title.Parent = main
+title.Text = "VENICE SHOP v36"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -2279,9 +2279,32 @@ local function traerJugador(player)
         local destino = (fogata and fogata.Position) or r.Position
         destino = destino + Vector3.new(4, 3, 0)
         local inicio, fin = remotesArrastre()
-        nota("Jalando a " .. player.Name .. " a la base...")
-        -- Mantener el arrastre: si se suelta, el servidor lo devuelve
-        for _ = 1, 75 do
+        nota("Arrastrando a " .. player.Name .. " a la base...")
+        -- Arrastre gradual paso a paso: el teletransporte instantaneo
+        -- solo se ve en tu pantalla y el servidor lo rechaza
+        local desde = posicionModelo(char) or destino
+        local distancia = distXZ(desde, destino)
+        local pasos = math.max(10, math.min(300, math.ceil(distancia / 6)))
+        for paso = 1, pasos do
+            if not gui.Parent then break end
+            char = player.Character or char
+            if inicio then
+                pcall(function() inicio:FireServer(refItem(char)) end)
+            end
+            local t = paso / pasos
+            local punto = desde:Lerp(destino, t)
+            pcall(function()
+                char:PivotTo(CFrame.new(punto))
+            end)
+            local raiz = char:FindFirstChild("HumanoidRootPart")
+            if raiz then
+                pcall(function()
+                    raiz.AssemblyLinearVelocity = Vector3.zero
+                end)
+            end
+            task.wait(0.08)
+        end
+        for _ = 1, 25 do
             if not gui.Parent then break end
             char = player.Character or char
             if inicio then
@@ -2290,12 +2313,6 @@ local function traerJugador(player)
             pcall(function()
                 char:PivotTo(CFrame.new(destino))
             end)
-            local raiz = char:FindFirstChild("HumanoidRootPart")
-            if raiz then
-                pcall(function()
-                    raiz.AssemblyLinearVelocity = Vector3.zero
-                end)
-            end
             task.wait(0.2)
         end
         if fin then
@@ -2351,9 +2368,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v35 · borré " .. clonesBorrados
+    nota("v36 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v35 · jugadores jalados a la base definitivamente.")
+    nota("v36 · jugadores arrastrados paso a paso, visible para todos.")
 end
-print("[VS99] v35 cargado")
+print("[VS99] v36 cargado")
