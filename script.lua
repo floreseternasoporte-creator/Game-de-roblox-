@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v27 · Delta
+--  VENICE SHOP · 99 NITF · v28 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v27"; title.Parent = main
+title.Text = "VENICE SHOP v28"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -1019,15 +1019,18 @@ local function ponerEnFila(def, cantidad)
         if #fallos > 0 and not generando.cancelar then
             local pendientes = #fallos
             for _, a in ipairs(fallos) do
+                local otro
+                if siguiente <= #pool then
+                    otro = pool[siguiente]
+                    siguiente = siguiente + 1
+                    intentados[otro] = true
+                end
                 task.spawn(function()
                     if traerItem(a.item, a.pos, base.frente) then
                         fila.items[a.puesto] = a.item
                         enFila[a.item] = true
                         puestos = puestos + 1
-                    elseif siguiente <= #pool then
-                        local otro = pool[siguiente]
-                        siguiente = siguiente + 1
-                        intentados[otro] = true
+                    elseif otro then
                         if traerItem(otro, a.pos, base.frente) then
                             fila.items[a.puesto] = otro
                             enFila[otro] = true
@@ -1129,28 +1132,32 @@ local function talarTodos()
                 return
             end
             nota("Talando todos los árboles del mapa...")
-            local sinProgreso = 0
-            while gui.Parent and not generando.cancelar
-                and sinProgreso < 4 do
-                local arboles = arbolesCargados(100000)
-                if #arboles == 0 then break end
-                local antes = #arboles
-                -- Todos a la vez con el remote de dano, sin moverte
+            local arboles = arbolesCargados(100000)
+            local function vivos()
+                local n = 0
                 for _, arbol in ipairs(arboles) do
-                    task.spawn(function()
-                        danar(arbol.modelo, hacha)
-                    end)
+                    if arbol.modelo.Parent then n = n + 1 end
                 end
-                task.wait(0.6)
-                local quedan = arbolesCargados(100000)
-                talados = talados + math.max(0, antes - #quedan)
-                if talados > 0 and talados % 10 < antes - #quedan then
-                    nota("Talando... " .. talados .. " árboles caídos.")
+                return n
+            end
+            for oleada = 1, 8 do
+                if not gui.Parent or generando.cancelar then break end
+                if vivos() == 0 then break end
+                for _, arbol in ipairs(arboles) do
+                    if arbol.modelo.Parent then
+                        task.spawn(function()
+                            danar(arbol.modelo, hacha)
+                        end)
+                    end
                 end
-                if #quedan >= antes then
-                    -- De lejos no caen: ir a cada uno y talarlo ahi
-                    for _, arbol in ipairs(quedan) do
-                        if generando.cancelar or not gui.Parent then break end
+                task.wait(0.4)
+            end
+            talados = #arboles - vivos()
+            if vivos() > 0 then
+                -- De lejos no caen: ir a cada uno y talarlo ahi
+                for _, arbol in ipairs(arboles) do
+                    if generando.cancelar or not gui.Parent then break end
+                    if arbol.modelo.Parent then
                         local r2 = hrp()
                         if not r2 then break end
                         local pos = posicionModelo(arbol.modelo) or arbol.pos
@@ -1159,26 +1166,16 @@ local function talarTodos()
                         r2.CFrame = CFrame.lookAt(destino,
                             Vector3.new(pos.X, destino.Y, pos.Z))
                         r2.AssemblyLinearVelocity = Vector3.zero
-                        task.wait(0.2)
+                        task.wait(0.15)
                         for _ = 1, 16 do
                             if not arbol.modelo.Parent then break end
                             if generando.cancelar then break end
                             danar(arbol.modelo, hacha)
-                            task.wait(0.25)
-                        end
-                        if not arbol.modelo.Parent then
-                            talados = talados + 1
+                            task.wait(0.2)
                         end
                     end
-                    local despues = #arbolesCargados(100000)
-                    if despues >= antes then
-                        sinProgreso = sinProgreso + 1
-                    else
-                        sinProgreso = 0
-                    end
-                else
-                    sinProgreso = 0
                 end
+                talados = #arboles - vivos()
             end
         end)
         local r3 = hrp()
@@ -1603,12 +1600,16 @@ local function cultistasCerca()
     local fogata = buscarDestino({ "campfire", "fireplace", "fogata", "fire" })
     local centro = fogata and fogata.Position or r.Position
     local out = {}
-    for _, o in ipairs(workspace:GetDescendants()) do
-        if o:IsA("Model") and o.Name:lower():find("cultist", 1, true) then
+    local raiz = workspace:FindFirstChild("Characters") or workspace
+    for _, o in ipairs(raiz:GetDescendants()) do
+        local nombre = (o.Name or ""):lower()
+        if o:IsA("Model") and (nombre:find("cultist", 1, true)
+            or nombre:find("alien", 1, true)) then
             local hum = o:FindFirstChildOfClass("Humanoid")
             local pos = posicionModelo(o)
             if hum and hum.Health > 0 and pos
-                and (distXZ(pos, centro) <= 140 or distXZ(pos, r.Position) <= 140) then
+                and (distXZ(pos, centro) <= 220
+                    or distXZ(pos, r.Position) <= 220) then
                 table.insert(out, { modelo = o, hum = hum, pos = pos })
             end
         end
@@ -1626,7 +1627,7 @@ local function defenderFogata()
         local ok, err = pcall(function()
             local cultistas = cultistasCerca()
             if #cultistas == 0 then return end
-            nota("¡Cultistas en la fogata! Generando arma y defendiendo...")
+            nota("¡Enemigos en la fogata! Generando arma y defendiendo...")
             local tool, def = generarArma()
             if not tool then
                 nota("Cultistas cerca y no salió ningún arma de los cofres. "
@@ -1658,6 +1659,9 @@ local function defenderFogata()
                     task.wait(0.2)
                 end
                 pcall(function() tool:Activate() end)
+                task.spawn(function()
+                    danar(objetivo.modelo, tool)
+                end)
                 disparos = disparos + 1
                 if disparos % 6 == 0 and VIM then
                     pcall(function()
@@ -1670,7 +1674,7 @@ local function defenderFogata()
                 task.wait(0.35)
             end
             if #cultistasCerca() == 0 then
-                nota("Fogata defendida: no quedan cultistas.")
+                nota("Fogata defendida: no quedan enemigos.")
             end
         end)
         defendiendo = false
@@ -1716,19 +1720,25 @@ if lp.Character and S.god then
 end
 
 task.spawn(function()
+    local valoresHambre
     while gui.Parent do
         if S.hambre then
-            pcall(function()
+            if not valoresHambre then
+                valoresHambre = {}
                 for _, o in ipairs(lp:GetDescendants()) do
                     if o:IsA("NumberValue") or o:IsA("IntValue") then
-                        local n = o.Name:lower()
-                        if n:find("hunger", 1, true) or n:find("hambre", 1, true)
+                        local n = (o.Name or ""):lower()
+                        if n:find("hunger", 1, true)
+                            or n:find("hambre", 1, true)
                             or n:find("food", 1, true) then
-                            o.Value = 100
+                            table.insert(valoresHambre, o)
                         end
                     end
                 end
-            end)
+            end
+            for _, o in ipairs(valoresHambre) do
+                pcall(function() o.Value = 100 end)
+            end
         end
         task.wait(0.5)
     end
@@ -2162,9 +2172,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v27 · borré " .. clonesBorrados
+    nota("v28 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v27 · carne cazada de verdad, sin traerte conejos vivos.")
+    nota("v28 · auditoría completa: defensa, tala y velocidad.")
 end
-print("[VS99] v27 cargado")
+print("[VS99] v28 cargado")
