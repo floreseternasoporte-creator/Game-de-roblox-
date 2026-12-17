@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v33 · Delta
+--  VENICE SHOP · 99 NITF · v34 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v33"; title.Parent = main
+title.Text = "VENICE SHOP v34"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -450,25 +450,6 @@ local function candidatos(def, excluir)
         if a.prioridad ~= b.prioridad then return a.prioridad < b.prioridad end
         return a.distancia < b.distancia
     end)
-    if #out == 0 then
-        for _, o in ipairs(workspace:GetDescendants()) do
-            if o:IsA("Model") and coincide(o.Name, def.p)
-                and not o:GetAttribute("VS99")
-                and not (excluir and excluir[o])
-                and not o:FindFirstAncestor("Characters") then
-                local pos = posicionModelo(o)
-                if pos then
-                    table.insert(out, {
-                        item = o, prioridad = 1,
-                        distancia = r and distXZ(pos, r.Position) or 0,
-                    })
-                end
-            end
-        end
-        table.sort(out, function(a, b)
-            return a.distancia < b.distancia
-        end)
-    end
     local items = {}
     for _, e in ipairs(out) do table.insert(items, e.item) end
     return items
@@ -2359,9 +2340,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v33 · borré " .. clonesBorrados
+    nota("v34 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v33 · sin inodoros y jugadores a la base en TP.")
+    nota("v34 · como antes: solo ítems reales, sin troncos del mapa.")
 end
-print("[VS99] v33 cargado")
+print("[VS99] v34 cargado")
