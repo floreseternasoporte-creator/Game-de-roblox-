@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v19 · Delta
+--  VENICE SHOP · 99 NITF · v20 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -36,6 +36,19 @@ local DISTANCIA    = 6     -- studs frente a ti donde empieza la fila
 local fila = { clave = nil, objetivo = 0, items = {} }
 local cacheDestino, cacheItems, cacheRemotes, cacheRemotesT = {}, nil, nil, 0
 local generando = { activo = false, cancelar = false }
+local function tomarTurno()
+    if generando.activo then
+        generando.cancelar = true
+        local espera = 0
+        while generando.activo and espera < 2 do
+            task.wait(0.05)
+            espera = espera + 0.05
+        end
+        generando.activo = false
+    end
+    generando.activo = true
+    generando.cancelar = false
+end
 local conexiones = {}
 local cajaCantidad, actualizarEstado
 local botonesItems = {}
@@ -117,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v19"; title.Parent = main
+title.Text = "VENICE SHOP v20"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -600,7 +613,6 @@ local function traerRapido(item, pos, frente)
     local inicio, fin = remotesArrastre()
     local ref = refItem(item)
     if inicio then pcall(function() inicio:FireServer(ref) end) end
-    task.wait(0.02)
     local ok = moverItem(item, pos, frente)
     if fin then pcall(function() fin:FireServer(ref) end) end
     return ok
@@ -613,15 +625,15 @@ local function traerItem(item, pos, frente)
     local inicio, fin = remotesArrastre()
     local ref = refItem(item)
     if inicio then pcall(function() inicio:FireServer(ref) end) end
-    task.wait(0.05)
+    task.wait(0.02)
     local ok = moverItem(item, pos, frente)
     for _, d in ipairs(item:GetDescendants()) do
         if d:IsA("ProximityPrompt") then d.Enabled = true end
     end
-    task.wait(0.06)
+    task.wait(0.03)
     if fin then pcall(function() fin:FireServer(ref) end) end
     if not ok then return false end
-    task.wait(0.15)
+    task.wait(0.08)
     return llego(item, pos)
 end
 
@@ -647,7 +659,7 @@ abrirCofresCargados = function()
             end
         end
     end
-    if abiertos > 0 then task.wait(0.6) end
+    if abiertos > 0 then task.wait(0.3) end
     return abiertos
 end
 
@@ -793,12 +805,12 @@ generarSegunTipo = function(def, faltan)
                         plantar:InvokeServer(refItem(brote), piso)
                     end)
                 end
-                task.wait(0.06)
+                task.wait(0.02)
             end
             if fin then
                 pcall(function() fin:FireServer(refItem(brote)) end)
             end
-            task.wait(0.5)
+            task.wait(0.2)
         end
         -- Talar con el remote de dano, todos a la vez, sin moverte
         if hacha then
@@ -814,7 +826,7 @@ generarSegunTipo = function(def, faltan)
                         danar(arbol.modelo, hacha)
                     end)
                 end
-                task.wait(0.35)
+                task.wait(0.2)
             end
         end
     elseif def.k == "carne" then
@@ -895,16 +907,25 @@ local function ponerEnFila(def, cantidad)
             }
         end
         local siguiente = #puestos + 1
-        for n, a in ipairs(asignaciones) do
-            if generando.cancelar then motivo = "Cancelado."; break end
-            if not gui.Parent then motivo = "Panel cerrado."; break end
-            traerRapido(a.item, a.pos, base.frente)
-            if n % 50 == 0 then
-                nota("Trayendo " .. def.t .. "... "
-                    .. (tengo + nuevos + n) .. " de " .. cantidad)
+        if generando.cancelar then
+            motivo = "Cancelado."
+        elseif not gui.Parent then
+            motivo = "Panel cerrado."
+        else
+            local pendientes = #asignaciones
+            for _, a in ipairs(asignaciones) do
+                task.spawn(function()
+                    traerRapido(a.item, a.pos, base.frente)
+                    pendientes = pendientes - 1
+                end)
+            end
+            local espera = 0
+            while pendientes > 0 and espera < 3 do
+                task.wait(0.02)
+                espera = espera + 0.02
             end
         end
-        task.wait(0.25)
+        task.wait(0.12)
         local puestos = 0
         for _, a in ipairs(asignaciones) do
             if generando.cancelar then motivo = motivo or "Cancelado."; break end
@@ -969,7 +990,7 @@ local function ponerEnFila(def, cantidad)
     -- madera talando y replantando brotes, carne cazando animales.
     local rondasSinProgreso = 0
     while tengo + nuevos < cantidad and not generando.cancelar and gui.Parent
-        and rondasSinProgreso < 4 do
+        and rondasSinProgreso < 3 do
         local antes = tengo + nuevos
         nota("Generando tus " .. cantidad .. " " .. def.t
             .. " en tu fogata: " .. antes .. " de " .. cantidad .. "...")
@@ -1006,13 +1027,8 @@ local ponerItems
 -- va a el, lo tala y sigue con el siguiente. Al final vuelves a tu
 -- sitio y toda la madera queda en fila frente a ti.
 local function talarTodos()
-    if generando.activo then
-        nota("Espera a que termine lo que estoy generando.")
-        return
-    end
-    generando.activo = true
-    generando.cancelar = false
     task.spawn(function()
+        tomarTurno()
         local r = hrp()
         local origen = r and r.CFrame
         local talados = 0
@@ -1103,15 +1119,10 @@ local function talarTodos()
 end
 
 ponerItems = function(def)
-    if generando.activo then
-        nota("Ya estoy trayendo ítems. Espera o toca CANCELAR.")
-        return
-    end
     local cantidad = S.cantidad
-    generando.activo = true
-    generando.cancelar = false
     nota("Trayendo " .. cantidad .. " " .. def.t .. " reales a tu fila...")
     task.spawn(function()
+        tomarTurno()
         local ok, count, motivo, nuevos = pcall(ponerEnFila, def, cantidad)
         generando.activo = false
         if actualizarEstado then actualizarEstado() end
@@ -1662,13 +1673,8 @@ conectar(bCancelar.MouseButton1Click, function()
 end)
 local bMolino = btnL("Meter todo el hierro al molino", 32)
 conectar(bMolino.MouseButton1Click, function()
-    if generando.activo then
-        nota("Espera a que termine lo que estoy generando.")
-        return
-    end
-    generando.activo = true
-    generando.cancelar = false
     task.spawn(function()
+        tomarTurno()
         abrirCofresCargados()
         local defHierro, defMadera
         for _, d in ipairs(ITEMS) do
@@ -1684,15 +1690,26 @@ conectar(bMolino.MouseButton1Click, function()
         end
         local metidos = 0
         if destino then
+            local pendientes = 0
             for _, def in ipairs({ defHierro, defMadera }) do
                 if def then
                     for _, item in ipairs(candidatos(def, nil)) do
                         if generando.cancelar then break end
-                        if traerRapido(item, destino, Vector3.new(0, 0, -1)) then
-                            metidos = metidos + 1
-                        end
+                        pendientes = pendientes + 1
+                        task.spawn(function()
+                            if traerRapido(item, destino,
+                                Vector3.new(0, 0, -1)) then
+                                metidos = metidos + 1
+                            end
+                            pendientes = pendientes - 1
+                        end)
                     end
                 end
+            end
+            local espera = 0
+            while pendientes > 0 and espera < 3 do
+                task.wait(0.02)
+                espera = espera + 0.02
             end
         end
         generando.activo = false
@@ -1758,7 +1775,7 @@ end)
 local bArmas = btnS("Generar armas ahora (pistola y alienígenas)", 36)
 conectar(bArmas.MouseButton1Click, function()
     if defendiendo or generando.activo then
-        nota("Espera a que termine lo que estoy haciendo.")
+        nota("Cancelé lo anterior. Generando armas...")
         return
     end
     defendiendo = true
@@ -1958,7 +1975,7 @@ conectar(bContar.MouseButton1Click, function()
 end)
 local bProbar = btnV("Traer 1 aquí y revisar su prompt", 32)
 conectar(bProbar.MouseButton1Click, function()
-    if generando.activo then nota("Espera a que termine lo que estoy trayendo.") return end
+    if generando.activo then generando.cancelar = true end
     local def = ITEMS[idxPrueba]
     local r = hrp()
     if not r then return end
@@ -2028,9 +2045,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v19 · borré " .. clonesBorrados
+    nota("v20 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v19 · cantidad exacta sin moverte y eventos del servidor en Server.")
+    nota("v20 · todo al momento, en paralelo y sin bloquearte.")
 end
-print("[VS99] v19 cargado")
+print("[VS99] v20 cargado")
