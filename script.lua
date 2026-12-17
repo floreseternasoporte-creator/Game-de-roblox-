@@ -1,10 +1,12 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v13 · Delta
+--  VENICE SHOP · 99 NITF · v14 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
 --  se pueden comer y guardar en la tienda (saco) normal.
 --  Escribes el numero (ej. 20), tocas CARNE y llegan 20 carnes.
+--  Sin limite de cantidad y rapido: arrastra todo seguido y
+--  comprueba al final, reintentando solo lo que haya fallado.
 --=============================================================
 
 if getgenv().VS99 then pcall(function() getgenv().VS99:Destroy() end) end
@@ -18,7 +20,6 @@ local lp      = Players.LocalPlayer
 
 local S = { god = true, hambre = false, infJmp = false,
             speed = 16, cantidad = 20 }
-local MAX_CANTIDAD = 100   -- tope por toque, nunca ilimitado
 local MAX_POR_FILA = 25    -- 20 = una fila; mas de 25 sigue en filas detras
 local ESPACIADO    = 2.5   -- studs entre item e item
 local DISTANCIA    = 6     -- studs frente a ti donde empieza la fila
@@ -109,7 +110,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v13"; title.Parent = main
+title.Text = "VENICE SHOP v14"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -410,7 +411,6 @@ local function fijarCantidad(n, avisar)
     if not numero then numero = S.cantidad end
     numero = math.floor(numero)
     if numero < 1 then numero = 1 end
-    if numero > MAX_CANTIDAD then numero = MAX_CANTIDAD end
     S.cantidad = numero
     if cajaCantidad then cajaCantidad.Text = tostring(numero) end
     for _, entrada in pairs(botonesItems) do
@@ -422,8 +422,9 @@ end
 
 --------------------------------------------------------------- FILA EN EL SUELO
 -- Posiciones exactas: fila centrada frente a ti, cada punto ya con la
--- altura real del suelo debajo. Sin caida, sin azar.
-local function posicionesFila(r, cantidad)
+-- altura real del suelo debajo. Sin caida, sin azar. Solo se calculan
+-- los puestos que se van a llenar ahora.
+local function baseFila(r)
     local cf = r.CFrame
     local frente = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
     if frente.Magnitude < 0.01 then frente = Vector3.new(0, 0, -1) else frente = frente.Unit end
@@ -434,19 +435,32 @@ local function posicionesFila(r, cantidad)
         derecha = derecha.Unit
     end
     local pisoBase = sueloDebajo(r.Position, r.Position.Y)
-    local yBase = pisoBase and pisoBase.Y or (r.Position.Y - 3)
-    local centro = r.Position + frente * DISTANCIA
+    return {
+        frente = frente,
+        derecha = derecha,
+        centro = r.Position + frente * DISTANCIA,
+        yBase = pisoBase and pisoBase.Y or (r.Position.Y - 3),
+        yRef = r.Position.Y,
+    }
+end
+
+local function posicionPuesto(base, cantidad, puesto)
+    local filaNum = math.floor((puesto - 1) / MAX_POR_FILA)
+    local enEstaFila = math.min(MAX_POR_FILA, cantidad - filaNum * MAX_POR_FILA)
+    local indice = (puesto - 1) % MAX_POR_FILA + 1
+    local centroFila = base.centro + base.frente * (filaNum * ESPACIADO)
+    local p = centroFila + base.derecha * ((indice - (enEstaFila + 1) / 2) * ESPACIADO)
+    local piso = sueloDebajo(p, base.yRef)
+    return Vector3.new(p.X, piso and piso.Y or base.yBase, p.Z)
+end
+
+local function posicionesFila(r, cantidad)
+    local base = baseFila(r)
     local posiciones = {}
     for i = 1, cantidad do
-        local fila = math.floor((i - 1) / MAX_POR_FILA)
-        local enEstaFila = math.min(MAX_POR_FILA, cantidad - fila * MAX_POR_FILA)
-        local indice = (i - 1) % MAX_POR_FILA + 1
-        local centroFila = centro + frente * (fila * ESPACIADO)
-        local p = centroFila + derecha * ((indice - (enEstaFila + 1) / 2) * ESPACIADO)
-        local piso = sueloDebajo(p, r.Position.Y)
-        posiciones[i] = Vector3.new(p.X, piso and piso.Y or yBase, p.Z)
+        posiciones[i] = posicionPuesto(base, cantidad, i)
     end
-    return posiciones, frente
+    return posiciones, base.frente
 end
 
 --------------------------------------------------------------- REMOTES
@@ -507,14 +521,12 @@ local function limpiarClonesViejos()
     return n
 end
 
--- Trae UN item real a un puesto de la fila y comprueba que se quedo ahi.
-local function traerItem(item, pos, frente)
-    if not item or not item.Parent then return false end
-    local inicio, fin = remotesArrastre()
-    local ref = refItem(item)
-    if inicio then pcall(function() inicio:FireServer(ref) end) end
-    task.wait(0.05)
-    local ok = pcall(function()
+-- Mueve un item real a su puesto, sin esperas: eso es lo que lo hace
+-- rapido. Las medidas de cada tipo de item se guardan para no
+-- recalcularlas en cada uno.
+local medidas = {}
+local function moverItem(item, pos, frente)
+    return pcall(function()
         if item:IsA("BasePart") then
             local destino = pos + Vector3.new(0, item.Size.Y / 2 + 0.05, 0)
             local look = Vector3.new(item.CFrame.LookVector.X, 0,
@@ -525,33 +537,69 @@ local function traerItem(item, pos, frente)
             item.AssemblyAngularVelocity = Vector3.zero
         else
             local pivote = item:GetPivot()
-            local okCaja, cajaCf, cajaSize = pcall(function()
-                return item:GetBoundingBox()
-            end)
-            if not okCaja then cajaCf, cajaSize = pivote, Vector3.new(1, 1, 1) end
-            local offset = pivote.Position - cajaCf.Position
+            local m = medidas[item.Name]
+            if not m then
+                local okCaja, cajaCf, cajaSize = pcall(function()
+                    return item:GetBoundingBox()
+                end)
+                if not okCaja then cajaCf, cajaSize = pivote, Vector3.new(1, 1, 1) end
+                m = {
+                    offset = pivote.Position - cajaCf.Position,
+                    alto = cajaSize.Y / 2,
+                }
+                medidas[item.Name] = m
+            end
             local look = Vector3.new(pivote.LookVector.X, 0, pivote.LookVector.Z)
             if look.Magnitude < 0.01 then look = frente else look = look.Unit end
-            local destino = Vector3.new(pos.X + offset.X,
-                pos.Y + cajaSize.Y / 2 + offset.Y + 0.05, pos.Z + offset.Z)
+            local destino = Vector3.new(pos.X + m.offset.X,
+                pos.Y + m.alto + m.offset.Y + 0.05, pos.Z + m.offset.Z)
             item:PivotTo(CFrame.lookAt(destino, destino + look))
-            for _, d in ipairs(item:GetDescendants()) do
-                if d:IsA("BasePart") then
-                    d.AssemblyLinearVelocity = Vector3.zero
-                    d.AssemblyAngularVelocity = Vector3.zero
-                elseif d:IsA("ProximityPrompt") then
-                    d.Enabled = true
-                end
+            local parte = item.PrimaryPart
+            if parte then
+                parte.AssemblyLinearVelocity = Vector3.zero
+                parte.AssemblyAngularVelocity = Vector3.zero
             end
         end
     end)
+end
+
+local function llego(item, pos)
+    if not item or not item.Parent then return false end
+    local donde = posicionModelo(item)
+    return donde ~= nil and distXZ(donde, pos) <= 4
+end
+
+-- Arrastre rapido de un item: pedir, mover y soltar seguidos, sin
+-- esperar a comprobar. La comprobacion se hace una sola vez al final
+-- para todos, y solo se reintenta lo que haya fallado.
+local function traerRapido(item, pos, frente)
+    if not item or not item.Parent then return false end
+    local inicio, fin = remotesArrastre()
+    local ref = refItem(item)
+    if inicio then pcall(function() inicio:FireServer(ref) end) end
+    task.wait(0.02)
+    local ok = moverItem(item, pos, frente)
+    if fin then pcall(function() fin:FireServer(ref) end) end
+    return ok
+end
+
+-- Arrastre con calma y comprobacion, para reintentos y para la
+-- prueba de la pestana Server.
+local function traerItem(item, pos, frente)
+    if not item or not item.Parent then return false end
+    local inicio, fin = remotesArrastre()
+    local ref = refItem(item)
+    if inicio then pcall(function() inicio:FireServer(ref) end) end
+    task.wait(0.05)
+    local ok = moverItem(item, pos, frente)
+    for _, d in ipairs(item:GetDescendants()) do
+        if d:IsA("ProximityPrompt") then d.Enabled = true end
+    end
     task.wait(0.06)
     if fin then pcall(function() fin:FireServer(ref) end) end
     if not ok then return false end
     task.wait(0.15)
-    if not item.Parent then return false end
-    local donde = posicionModelo(item)
-    return donde ~= nil and distXZ(donde, pos) <= 4
+    return llego(item, pos)
 end
 
 --------------------------------------------------------------- PONER EN FILA
@@ -562,49 +610,91 @@ end
 local function ponerEnFila(def, cantidad)
     local r = hrp()
     if not r then return 0, "Sin personaje.", 0 end
-    if not carpetaItems() then
+    local carpeta = carpetaItems()
+    if not carpeta then
         return 0, "No encuentro la carpeta de ítems del mapa.", 0
     end
     if fila.clave ~= def.k or fila.objetivo ~= cantidad then
         fila = { clave = def.k, objetivo = cantidad, items = {} }
     end
-    local posiciones, frente = posicionesFila(r, cantidad)
-    local enFila, faltan = {}, {}
-    for i = 1, cantidad do
-        local item = fila.items[i]
-        if item and item.Parent == carpetaItems() then
+    local enFila, tengo = {}, 0
+    for puesto, item in pairs(fila.items) do
+        if item and item.Parent == carpeta then
             enFila[item] = true
+            tengo = tengo + 1
         else
-            fila.items[i] = nil
-            table.insert(faltan, i)
+            fila.items[puesto] = nil
         end
     end
-    local tengo = cantidad - #faltan
-    if #faltan == 0 then
+    if tengo >= cantidad then
         return tengo, "Ya tienes tus " .. cantidad .. " " .. def.t .. " en fila.", 0
     end
     local pool = candidatos(def, enFila)
+    local aTraer = math.min(cantidad - tengo, #pool)
+    if aTraer <= 0 then
+        return tengo, "Solo había " .. tengo .. " " .. def.t
+            .. " reales en el mapa.", 0
+    end
+    -- Puestos que faltan, solo los que se pueden llenar ahora
+    local puestos = {}
+    local i = 1
+    while #puestos < aTraer do
+        if not fila.items[i] then table.insert(puestos, i) end
+        i = i + 1
+    end
+    local base = baseFila(r)
+    local asignaciones = {}
+    for n, puesto in ipairs(puestos) do
+        asignaciones[n] = {
+            puesto = puesto,
+            item = pool[n],
+            pos = posicionPuesto(base, cantidad, puesto),
+        }
+    end
+    local siguiente = aTraer + 1
     local nuevos, motivo = 0, nil
-    local siguiente = 1
-    for _, puesto in ipairs(faltan) do
+
+    -- Pasada rapida: todo seguido, sin comprobar item por item
+    for n, a in ipairs(asignaciones) do
         if generando.cancelar then motivo = "Cancelado."; break end
         if not gui.Parent then motivo = "Panel cerrado."; break end
-        local puestoOk = false
-        while siguiente <= #pool and not puestoOk do
-            local item = pool[siguiente]
-            siguiente = siguiente + 1
-            if traerItem(item, posiciones[puesto], frente) then
-                fila.items[puesto] = item
-                puestoOk = true
-                nuevos = nuevos + 1
+        traerRapido(a.item, a.pos, base.frente)
+        if n % 50 == 0 then
+            nota("Trayendo " .. def.t .. "... " .. n .. " de " .. aTraer)
+        end
+    end
+    task.wait(0.25)
+
+    -- Comprobacion de todos de una vez; reintento con calma de los fallos
+    for _, a in ipairs(asignaciones) do
+        if generando.cancelar then motivo = motivo or "Cancelado."; break end
+        if llego(a.item, a.pos) then
+            fila.items[a.puesto] = a.item
+            nuevos = nuevos + 1
+        else
+            local puestoOk = false
+            for _ = 1, 2 do
+                if traerItem(a.item, a.pos, base.frente) then
+                    fila.items[a.puesto] = a.item
+                    puestoOk = true
+                    nuevos = nuevos + 1
+                    break
+                end
+                if siguiente <= #pool then
+                    a.item = pool[siguiente]
+                    siguiente = siguiente + 1
+                else
+                    break
+                end
             end
-            if generando.cancelar then break end
+            if not puestoOk and not motivo then
+                motivo = "Algunos " .. def.t .. " no se dejaron traer."
+            end
         end
-        if not puestoOk and not motivo then
-            motivo = "Solo había " .. (tengo + nuevos) .. " " .. def.t
-                .. " reales en el mapa."
-            break
-        end
+    end
+    if tengo + nuevos < cantidad and not motivo then
+        motivo = "Solo había " .. (tengo + nuevos) .. " " .. def.t
+            .. " reales en el mapa."
     end
     return tengo + nuevos, motivo, nuevos
 end
@@ -705,17 +795,17 @@ actualizarEstado = function()
     estado.TextColor3 = ok and Color3.fromRGB(80, 200, 120)
         or Color3.fromRGB(200, 90, 90)
 end
-local aviso = btnL("Ítems REALES del mapa: se pueden comer y guardar en la tienda", 36)
+local aviso = btnL("Ítems REALES del mapa, sin límite: se pueden comer y guardar en la tienda", 44)
 pintar(aviso, true)
 conectar(aviso.MouseButton1Click, function()
     nota("Traigo ítems reales del mapa a tu fila. Como son del servidor, "
         .. "puedes comerlos y guardarlos en la tienda normal.")
 end)
 
-secL("Cantidad exacta por toque")
+secL("Cantidad exacta por toque (sin límite)")
 cajaCantidad = cajaL("Cantidad", tostring(S.cantidad))
 conectar(cajaCantidad.FocusLost, function() fijarCantidad(cajaCantidad.Text, true) end)
-filaL({ "1", "5", "10", "20", "50" }, function(et) fijarCantidad(et, true) end)
+filaL({ "1", "10", "20", "50", "100", "200" }, function(et) fijarCantidad(et, true) end)
 
 secL("Toca y llegan en fila frente a ti")
 for _, def in ipairs(ITEMS) do
@@ -901,9 +991,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v13 · borré " .. clonesBorrados
+    nota("v14 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v13 · ítems reales del mapa. Escribe la cantidad y toca el ítem.")
+    nota("v14 · ítems reales, sin límite y rápido. Escribe la cantidad y toca el ítem.")
 end
-print("[VS99] v13 cargado")
+print("[VS99] v14 cargado")
