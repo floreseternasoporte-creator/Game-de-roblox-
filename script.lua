@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v17 · Delta
+--  VENICE SHOP · 99 NITF · v18 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -117,7 +117,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v17"; title.Parent = main
+title.Text = "VENICE SHOP v18"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -291,7 +291,8 @@ local function buscarDestino(claves)
     end
     local mapa = workspace:FindFirstChild("Map") or workspace
     local mejor, mejorPrioridad
-    for _, o in ipairs(mapa:GetDescendants()) do
+    local function barrer(raiz)
+    for _, o in ipairs(raiz:GetDescendants()) do
         if o:IsA("BasePart") then
             local n = o.Name:lower()
             for prioridad, clave in ipairs(claves) do
@@ -304,6 +305,9 @@ local function buscarDestino(claves)
             end
         end
     end
+    end
+    barrer(mapa)
+    if not mejor and mapa ~= workspace then barrer(workspace) end
     if mejor then cacheDestino[claveCache] = mejor end
     return mejor
 end
@@ -366,6 +370,7 @@ local ITEMS = {
 }
 
 local function coincide(nombre, patrones)
+    if not nombre then return false end
     for _, pat in ipairs(patrones) do
         if nombre:lower():find(pat:lower(), 1, true) then return true end
     end
@@ -646,22 +651,92 @@ abrirCofresCargados = function()
     return abiertos
 end
 
-local function equiparHerramienta(patrones)
+local function buscarHerramienta(patrones)
     local function barrer(raiz)
         if not raiz then return nil end
         for _, o in ipairs(raiz:GetChildren()) do
-            if o:IsA("Tool") and coincide(o.Name, patrones) then return o end
+            if coincide(o.Name, patrones) then return o end
         end
     end
-    local tool = barrer(lp.Character) or barrer(lp:FindFirstChild("Backpack"))
+    return barrer(lp.Character)
+        or barrer(lp:FindFirstChild("Inventory"))
+        or barrer(lp:FindFirstChild("Backpack"))
+end
+
+local function equiparHerramienta(patrones)
+    local tool = buscarHerramienta(patrones)
     if tool and tool.Parent ~= lp.Character then
         local hum = lp.Character
             and lp.Character:FindFirstChildOfClass("Humanoid")
-        local ok = hum and pcall(function() hum:EquipTool(tool) end)
-        if not ok then pcall(function() tool.Parent = lp.Character end) end
+        local ok = hum and tool:IsA("Tool")
+            and pcall(function() hum:EquipTool(tool) end)
+        if not ok then
+            local carpetaRemotes = RS:FindFirstChild("RemoteEvents")
+            local equipar = carpetaRemotes
+                and carpetaRemotes:FindFirstChild("EquipItemHandle")
+            if equipar then
+                pcall(function()
+                    equipar:FireServer("FireAllClients", tool)
+                end)
+            end
+            pcall(function() tool.Parent = lp.Character end)
+        end
         task.wait(0.25)
     end
     return tool
+end
+
+-- El dano real a arboles y enemigos lo hace este remote del juego:
+-- ToolDamageObject:InvokeServer(objetivo, herramienta, 999, tuCFrame).
+-- Con el se tala en paralelo sin moverte de tu sitio.
+local remoteDano
+local function danar(objetivo, herramienta)
+    if not remoteDano then
+        local carpetaRemotes = RS:FindFirstChild("RemoteEvents")
+        remoteDano = carpetaRemotes
+            and carpetaRemotes:FindFirstChild("ToolDamageObject")
+    end
+    local r = hrp()
+    if remoteDano and r then
+        local ok = pcall(function()
+            remoteDano:InvokeServer(objetivo, herramienta, 999, r.CFrame)
+        end)
+        if ok then return true end
+    end
+    if herramienta and herramienta:IsA("Tool") then
+        return pcall(function() herramienta:Activate() end)
+    end
+    return false
+end
+
+local function arbolesCargados(radio)
+    local r = hrp()
+    if not r then return {} end
+    local out = {}
+    local raices = {}
+    local mapa = workspace:FindFirstChild("Map")
+    if mapa then
+        for _, nombre in ipairs({ "Foliage", "Landmarks" }) do
+            local carpeta = mapa:FindFirstChild(nombre)
+            if carpeta then table.insert(raices, carpeta) end
+        end
+    end
+    if #raices == 0 then raices = { workspace } end
+    for _, raiz in ipairs(raices) do
+        for _, o in ipairs(raiz:GetDescendants()) do
+            if o:IsA("Model") and coincide(o.Name,
+                { "Small Tree", "TreeBig", "Tree", "Pine" }) then
+                local pos = posicionModelo(o)
+                if pos and distXZ(pos, r.Position) <= radio then
+                    table.insert(out, { modelo = o, pos = pos })
+                end
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        return distXZ(a.pos, r.Position) < distXZ(b.pos, r.Position)
+    end)
+    return out
 end
 
 local function modelosCerca(patrones, radio)
@@ -698,48 +773,48 @@ generarSegunTipo = function(def, faltan)
             and carpetaRemotes:FindFirstChild("RequestPlantItem")
         if plantar and #brotes > 0 then
             local inicio, fin = remotesArrastre()
-            for i, brote in ipairs(brotes) do
-                if i > 30 or generando.cancelar then break end
-                local angulo = (i / math.max(#brotes, 1)) * math.pi * 2
+            local brote = brotes[1]
+            if inicio then
+                pcall(function() inicio:FireServer(refItem(brote)) end)
+            end
+            task.wait(0.1)
+            -- El mismo brote plantado una y otra vez en circulo:
+            -- el juego genera un arbol nuevo por cada plantada
+            local plantadas = faltan and math.min(60, faltan * 2) or 40
+            for i = 1, plantadas do
+                if generando.cancelar then break end
+                local angulo = (i / plantadas) * math.pi * 2
+                local radio = 14 + (i % 3) * 5
                 local pos = r.Position + Vector3.new(
-                    math.cos(angulo) * 14, 0, math.sin(angulo) * 14)
+                    math.cos(angulo) * radio, 0, math.sin(angulo) * radio)
                 local piso = sueloDebajo(pos, r.Position.Y + 30)
                 if piso then
-                    if inicio then
-                        pcall(function() inicio:FireServer(refItem(brote)) end)
-                    end
-                    task.wait(0.05)
-                    -- Plantar el mismo brote varias veces seguidas:
-                    -- el juego genera un arbol por cada plantada
-                    for _ = 1, 6 do
-                        pcall(function()
-                            plantar:InvokeServer(refItem(brote), piso)
-                        end)
-                        task.wait(0.05)
-                    end
-                    if fin then
-                        pcall(function() fin:FireServer(refItem(brote)) end)
-                    end
+                    pcall(function()
+                        plantar:InvokeServer(refItem(brote), piso)
+                    end)
                 end
+                task.wait(0.06)
+            end
+            if fin then
+                pcall(function() fin:FireServer(refItem(brote)) end)
             end
             task.wait(0.5)
         end
-        -- Talar: balancear el hacha mirando a los arboles cercanos
+        -- Talar con el remote de dano, todos a la vez, sin moverte
         if hacha then
-            for _ = 1, 60 do
+            for _ = 1, 30 do
                 if generando.cancelar or not gui.Parent then break end
                 if faltan and #candidatos({ p = { "Log" } }, nil) >= faltan then
                     break
                 end
-                local arboles = modelosCerca(
-                    { "Tree", "Pine", "Sapling" }, 160)
+                local arboles = arbolesCargados(220)
                 if #arboles == 0 then break end
-                local objetivo = arboles[1]
-                local plano = Vector3.new(objetivo.pos.X, r.Position.Y,
-                    objetivo.pos.Z)
-                r.CFrame = CFrame.lookAt(r.Position, plano)
-                pcall(function() hacha:Activate() end)
-                task.wait(0.3)
+                for _, arbol in ipairs(arboles) do
+                    task.spawn(function()
+                        danar(arbol.modelo, hacha)
+                    end)
+                end
+                task.wait(0.35)
             end
         end
     elseif def.k == "carne" then
@@ -762,7 +837,7 @@ generarSegunTipo = function(def, faltan)
                             local plano = Vector3.new(pos.X, r.Position.Y, pos.Z)
                             r.CFrame = CFrame.lookAt(r.Position, plano)
                         end
-                        pcall(function() hacha:Activate() end)
+                        danar(animal.modelo, hacha)
                         task.wait(0.3)
                     end
                 end
@@ -950,47 +1025,51 @@ local function talarTodos()
             nota("Talando todos los árboles del mapa...")
             local sinProgreso = 0
             while gui.Parent and not generando.cancelar
-                and sinProgreso < 3 do
-                local arboles = modelosCerca({ "Tree", "Pine" }, 100000)
+                and sinProgreso < 4 do
+                local arboles = arbolesCargados(100000)
                 if #arboles == 0 then break end
                 local antes = #arboles
+                -- Todos a la vez con el remote de dano, sin moverte
                 for _, arbol in ipairs(arboles) do
-                    if generando.cancelar or not gui.Parent then break end
-                    local r2 = hrp()
-                    if not r2 then break end
-                    local pos = posicionModelo(arbol.modelo) or arbol.pos
-                    -- A hachazos desde tu sitio primero
-                    local plano = Vector3.new(pos.X, r2.Position.Y, pos.Z)
-                    r2.CFrame = CFrame.lookAt(r2.Position, plano)
-                    for _ = 1, 3 do
-                        pcall(function() hacha:Activate() end)
-                        task.wait(0.25)
-                    end
-                    if arbol.modelo.Parent then
-                        -- No cayó de lejos: ir a él y talarlo ahí
+                    task.spawn(function()
+                        danar(arbol.modelo, hacha)
+                    end)
+                end
+                task.wait(0.6)
+                local quedan = arbolesCargados(100000)
+                talados = talados + math.max(0, antes - #quedan)
+                if talados > 0 and talados % 10 < antes - #quedan then
+                    nota("Talando... " .. talados .. " árboles caídos.")
+                end
+                if #quedan >= antes then
+                    -- De lejos no caen: ir a cada uno y talarlo ahi
+                    for _, arbol in ipairs(quedan) do
+                        if generando.cancelar or not gui.Parent then break end
+                        local r2 = hrp()
+                        if not r2 then break end
+                        local pos = posicionModelo(arbol.modelo) or arbol.pos
                         local piso = sueloDebajo(pos, pos.Y + 60)
                         local destino = (piso or pos) + Vector3.new(3, 3, 0)
                         r2.CFrame = CFrame.lookAt(destino,
                             Vector3.new(pos.X, destino.Y, pos.Z))
                         r2.AssemblyLinearVelocity = Vector3.zero
                         task.wait(0.2)
-                        for _ = 1, 14 do
+                        for _ = 1, 16 do
                             if not arbol.modelo.Parent then break end
                             if generando.cancelar then break end
-                            pcall(function() hacha:Activate() end)
+                            danar(arbol.modelo, hacha)
                             task.wait(0.25)
                         end
-                    end
-                    if not arbol.modelo.Parent then
-                        talados = talados + 1
-                        if talados % 10 == 0 then
-                            nota("Talando... " .. talados .. " árboles caídos.")
+                        if not arbol.modelo.Parent then
+                            talados = talados + 1
                         end
                     end
-                end
-                local despues = #modelosCerca({ "Tree", "Pine" }, 100000)
-                if despues >= antes then
-                    sinProgreso = sinProgreso + 1
+                    local despues = #arbolesCargados(100000)
+                    if despues >= antes then
+                        sinProgreso = sinProgreso + 1
+                    else
+                        sinProgreso = 0
+                    end
                 else
                     sinProgreso = 0
                 end
@@ -1822,9 +1901,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v17 · borré " .. clonesBorrados
+    nota("v18 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v17 · cantidad exacta sin moverte: cofres, talar, cazar, hierro al molino.")
+    nota("v18 · cantidad exacta sin moverte: cofres, talar todo, hierro al molino.")
 end
-print("[VS99] v17 cargado")
+print("[VS99] v18 cargado")
