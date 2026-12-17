@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v40 · Delta
+--  VENICE SHOP · 99 NITF · v41 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v40"; title.Parent = main
+title.Text = "VENICE SHOP v41"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -2074,28 +2074,6 @@ conectar(bAnuncio.MouseButton1Click, function()
             enviado = true
         end)
     end
-    pcall(function()
-        local chat = game:GetService("TextChatService")
-        local cabeza = lp.Character
-            and lp.Character:FindFirstChild("Head")
-        if cabeza then chat:DisplayBubble(cabeza, texto) end
-    end)
-    -- Cartel grande en tu pantalla
-    local cartel = Instance.new("TextLabel")
-    cartel.Name = "VS99Admin"
-    cartel.Size = UDim2.new(0.9, 0, 0, 70)
-    cartel.Position = UDim2.new(0.05, 0, 0.08, 0)
-    cartel.BackgroundColor3 = Color3.fromRGB(15, 15, 25)
-    cartel.BackgroundTransparency = 0.15
-    cartel.TextColor3 = Color3.fromRGB(255, 210, 80)
-    cartel.Font = Enum.Font.GothamBold
-    cartel.TextSize = 22
-    cartel.TextWrapped = true
-    cartel.Text = texto
-    cartel.Parent = gui
-    task.delay(6, function()
-        if cartel.Parent then cartel:Destroy() end
-    end)
     if enviado then
         nota("Anuncio enviado al chat de todos: " .. mensaje)
     else
@@ -2473,9 +2451,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v40 · borré " .. clonesBorrados
+    nota("v41 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v40 · admin nativo del juego con AdminEvent.")
+    nota("v41 · solo admin original del juego, sin cartel inventado.")
 end
-print("[VS99] v40 cargado")
+print("[VS99] v41 cargado")
