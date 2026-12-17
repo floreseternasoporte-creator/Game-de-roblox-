@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v41 · Delta
+--  VENICE SHOP · 99 NITF · v42 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v41"; title.Parent = main
+title.Text = "VENICE SHOP v42"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -2057,6 +2057,19 @@ conectar(bAnuncio.MouseButton1Click, function()
     else
         registrar("AdminEvent no encontrado en RemoteEvents")
     end
+    -- Todos los remotes nativos de anuncio del juego
+    for _, o in ipairs(todosRemotes()) do
+        local n = (o.Name or ""):lower()
+        if o:IsA("RemoteEvent")
+            and (n:find("announce", 1, true)
+                or n:find("global", 1, true)
+                or n:find("banner", 1, true)
+                or n:find("notification", 1, true)
+                or n:find("adminmessage", 1, true)) then
+            pcall(function() o:FireServer(mensaje) end)
+            registrar("Remote nativo de anuncio: " .. o.Name)
+        end
+    end
     local enviado = false
     pcall(function()
         local chat = game:GetService("TextChatService")
@@ -2451,9 +2464,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v41 · borré " .. clonesBorrados
+    nota("v42 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v41 · solo admin original del juego, sin cartel inventado.")
+    nota("v42 · buscando remotes nativos de anuncio.")
 end
-print("[VS99] v41 cargado")
+print("[VS99] v42 cargado")
