@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v37 · Delta
+--  VENICE SHOP · 99 NITF · v38 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -130,7 +130,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v37"; title.Parent = main
+title.Text = "VENICE SHOP v38"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -247,7 +247,7 @@ local function crearPestana(nombre)
         return b
     end
     -- Fila con etiqueta y caja editable (para escribir la cantidad).
-    local function caja(etiqueta, valor)
+    local function caja(etiqueta, valor, tipoTexto)
         local l = Instance.new("TextLabel")
         l.Size = UDim2.new(0.55, -8, 0, 30); l.Position = UDim2.fromOffset(8, ty)
         l.BackgroundTransparency = 1; l.Font = Enum.Font.GothamMedium; l.TextSize = 11
@@ -260,7 +260,9 @@ local function crearPestana(nombre)
         box.Font = Enum.Font.GothamBold; box.TextSize = 14
         box.Text = valor; box.PlaceholderText = valor
         box.ClearTextOnFocus = false; box.Parent = f
-        pcall(function() box.TextInputType = Enum.TextInputType.Number end)
+        pcall(function()
+            box.TextInputType = tipoTexto or Enum.TextInputType.Number
+        end)
         Instance.new("UICorner", box).CornerRadius = UDim.new(0, 7)
         local borde = Instance.new("UIStroke", box)
         borde.Color = Color3.fromRGB(60, 130, 255); borde.Thickness = 1
@@ -2035,7 +2037,8 @@ end)
 --------------------------------------------------------------- PESTANA SERVER
 local secV, btnV, cajaV = crearPestana("Server")
 secV("Anuncio de administrador")
-local cajaAnuncio = cajaV("Mensaje", "Un admin se ha unido al juego")
+local cajaAnuncio = cajaV("Mensaje", "Un admin se ha unido al juego",
+    Enum.TextInputType.Default)
 local bAnuncio = btnV("Anunciar como administrador", 36)
 conectar(bAnuncio.MouseButton1Click, function()
     local mensaje = cajaAnuncio.Text
@@ -2060,6 +2063,12 @@ conectar(bAnuncio.MouseButton1Click, function()
             enviado = true
         end)
     end
+    pcall(function()
+        local chat = game:GetService("TextChatService")
+        local cabeza = lp.Character
+            and lp.Character:FindFirstChild("Head")
+        if cabeza then chat:DisplayBubble(cabeza, texto) end
+    end)
     -- Cartel grande en tu pantalla
     local cartel = Instance.new("TextLabel")
     cartel.Name = "VS99Admin"
@@ -2417,9 +2426,9 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v37 · borré " .. clonesBorrados
+    nota("v38 · borré " .. clonesBorrados
         .. " clones falsos de la v12. Ahora todo es real: escribe la cantidad y toca el ítem.")
 else
-    nota("v37 · anuncio de administrador en Server.")
+    nota("v38 · anuncio admin con letras para todos.")
 end
-print("[VS99] v37 cargado")
+print("[VS99] v38 cargado")
