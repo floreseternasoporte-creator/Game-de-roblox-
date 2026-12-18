@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v47 · Delta
+--  VENICE SHOP · 99 NITF · v48 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -147,7 +147,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v47"; title.Parent = main
+title.Text = "VENICE SHOP v48"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -894,12 +894,63 @@ local function plantarRepetido(semilla, veces, radioBase)
     return plantadas
 end
 
+-- CLONADO POR EL SERVIDOR: el remote de plantar ya clona
+-- brotes/zanahorias/semillas (el servidor crea la planta nueva
+-- y el item original sigue ahi: asi salen los "infinite
+-- saplings" de los otros scripts). Aqui se prueba ese mismo
+-- remote con CUALQUIER tipo de item: si el servidor crea
+-- copias de ese tipo, quedan en el mapa y se pueden agarrar,
+-- comer y guardar, infinitas. El resultado por tipo queda
+-- registrado en el Log y se recuerda para no reintentar lo
+-- que el servidor rechaza.
+local clonServidor = {}
+local function intentarClonarServidor(def, faltan)
+    if clonServidor[def.k] == false then return 0 end
+    local enFila = {}
+    for _, item in pairs(fila.items) do enFila[item] = true end
+    local muestra
+    for _, item in ipairs(candidatos(def, nil)) do
+        if not enFila[item] then muestra = item break end
+        muestra = muestra or item
+    end
+    if not muestra then return 0 end
+    local antes = #candidatos(def, nil)
+    local veces
+    if clonServidor[def.k] then
+        veces = faltan and math.min(300, faltan * 2) or 60
+    else
+        veces = faltan and math.min(60, math.max(10, faltan)) or 20
+    end
+    plantarRepetido(muestra, veces, 10)
+    task.wait(0.35)
+    local despues = #candidatos(def, nil)
+    local creados = despues - antes
+    if creados > 0 then
+        if not clonServidor[def.k] then
+            registrar(def.t .. ": el servidor SI clona este item ("
+                .. creados .. " copias nuevas). Infinito agarrando.")
+            nota("El servidor clona " .. def.t .. ": copias reales "
+                .. "para agarrar, infinitas.")
+        end
+        clonServidor[def.k] = true
+        return creados
+    end
+    if clonServidor[def.k] == nil then
+        registrar(def.t .. ": el servidor no clona este item "
+            .. "plantandolo; sigo con cofres/caza/generacion.")
+    end
+    clonServidor[def.k] = false
+    return 0
+end
+
 -- Genera items de verdad en tu fogata, sin teletransportarte:
 -- madera talando arboles y replantando brotes en circulo,
 -- carne trayendo animales y cazandolos con el hacha.
 generarSegunTipo = function(def, faltan)
     local r = hrp()
     if not r then return end
+    -- Primero: que el servidor clone el item plantandolo.
+    if intentarClonarServidor(def, faltan) > 0 then return end
     if def.k == "madera" or def.k == "brotes" then
         local hacha = equiparHerramienta({ "Axe", "Chainsaw" })
         -- Plantar brotes en circulo junto a la fogata: cada brote
@@ -2079,6 +2130,66 @@ conectar(bClon.MouseButton1Click, function()
     end)
 end)
 
+-- Agarrar de verdad con los remotes del juego: guardar toda
+-- la fila en tu saco y comer uno, sin pelear con el prompt.
+local function remotoJuego(nombre)
+    local carpeta = RS:FindFirstChild("RemoteEvents")
+    return carpeta and carpeta:FindFirstChild(nombre)
+end
+local bSaco = btnL("AGARRAR TODO: guardar la fila en mi saco", 32)
+conectar(bSaco.MouseButton1Click, function()
+    local guardar = remotoJuego("RequestBagStoreItem")
+    local saco = buscarHerramienta({ "Sack" })
+    if not guardar or not saco then
+        nota("No encuentro tu saco o el remote de guardar.")
+        return
+    end
+    local items = {}
+    for _, item in pairs(fila.items) do
+        if item and item.Parent then table.insert(items, item) end
+    end
+    if #items == 0 then
+        nota("Tu fila está vacía: pon primero los ítems.")
+        return
+    end
+    nota("Guardando " .. #items .. " en tu saco...")
+    task.spawn(function()
+        local guardados = 0
+        local pendientes = #items
+        for _, item in ipairs(items) do
+            task.spawn(function()
+                local ok = pcall(function()
+                    guardar:InvokeServer(refItem(saco), refItem(item))
+                end)
+                if ok then guardados = guardados + 1 end
+                pendientes = pendientes - 1
+            end)
+        end
+        local espera = 0
+        while pendientes > 0 and espera < 3 do
+            task.wait(0.02); espera = espera + 0.02
+        end
+        nota("Guardados " .. guardados .. " de " .. #items
+            .. " en tu saco. La fila se rellena sola.")
+    end)
+end)
+local bComer = btnL("Comer 1 de la fila", 28)
+conectar(bComer.MouseButton1Click, function()
+    local consumir = remotoJuego("RequestConsumeItem")
+    local item
+    for _, it in pairs(fila.items) do
+        if it and it.Parent then item = it break end
+    end
+    if not consumir or not item then
+        nota("Pon primero comida en tu fila.")
+        return
+    end
+    task.spawn(function()
+        pcall(function() consumir:InvokeServer(refItem(item)) end)
+        nota("Comido. La fila se rellena sola.")
+    end)
+end)
+
 secL("Cantidad exacta por toque (sin límite)")
 cajaCantidad = cajaL("Cantidad", tostring(S.cantidad))
 conectar(cajaCantidad.FocusLost, function() fijarCantidad(cajaCantidad.Text, true) end)
@@ -2685,10 +2796,10 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v47 · borré " .. clonesBorrados
+    nota("v48 · borré " .. clonesBorrados
         .. " clones falsos. Fila infinita: agarra uno y repongo otro real solo.")
 else
-    nota("v47 · todo al momento: escribe la cantidad, toca el ítem y "
+    nota("v48 · todo al momento: escribe la cantidad, toca el ítem y "
         .. "agarra sin parar, repongo cada uno solo.")
 end
-print("[VS99] v47 cargado")
+print("[VS99] v48 cargado")
