@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v49 · Delta
+--  VENICE SHOP · 99 NITF · v50 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -147,7 +147,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v49"; title.Parent = main
+title.Text = "VENICE SHOP v50"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -664,12 +664,33 @@ end
 -- arrastre del juego abierto: el servidor sigue el item,
 -- todos lo ven llegar y queda de verdad en su puesto.
 -- Todos los items viajan a la vez, en paralelo.
+local function partesDe(item)
+    local partes = {}
+    if item:IsA("BasePart") then
+        partes[1] = item
+    else
+        for _, d in ipairs(item:GetDescendants()) do
+            if d:IsA("BasePart") then table.insert(partes, d) end
+        end
+    end
+    return partes
+end
+
 local function arrastrarVisible(item, pos, frente, velocidad)
     if not item or not item.Parent then return false end
     local inicio, fin = remotesArrastre()
     local ref = refItem(item)
     local origen = posicionModelo(item)
     if not origen then return false end
+    local partes = partesDe(item)
+    local colisionAntes = {}
+    for _, parte in ipairs(partes) do
+        colisionAntes[parte] = parte.CanCollide
+        parte.CanCollide = false
+        parte.Anchored = true
+        parte.AssemblyLinearVelocity = Vector3.zero
+        parte.AssemblyAngularVelocity = Vector3.zero
+    end
     if inicio then pcall(function() inicio:FireServer(ref) end) end
     task.wait(0.08) -- que el servidor te de el control fisico
     local dist = distXZ(origen, pos)
@@ -688,11 +709,29 @@ local function arrastrarVisible(item, pos, frente, velocidad)
             task.wait(0.033)
         end
     end
-    if ok then ok = moverItem(item, pos, frente) end
-    task.wait(0.12) -- asentado en el puesto antes de soltar
+    -- Soltar desde un poco arriba de su puesto, como el juego
+    if ok then ok = moverItem(item, pos + Vector3.new(0, 1.2, 0), frente) end
+    task.wait(0.12)
     if fin then pcall(function() fin:FireServer(ref) end) end
-    task.wait(0.15)
-    return ok and llego(item, pos)
+    for _, parte in ipairs(partes) do
+        if parte.Parent then
+            parte.Anchored = false
+            parte.CanCollide = colisionAntes[parte] ~= false
+            parte.AssemblyLinearVelocity = Vector3.zero
+            parte.AssemblyAngularVelocity = Vector3.zero
+            pcall(function() parte:SetNetworkOwner(nil) end)
+            pcall(function()
+                if parte.SetNetworkOwnershipAuto then
+                    parte:SetNetworkOwnershipAuto()
+                end
+            end)
+        end
+    end
+    for _, d in ipairs(item:GetDescendants()) do
+        if d:IsA("ProximityPrompt") then d.Enabled = true end
+    end
+    task.wait(0.25) -- que caiga y el servidor lo asiente
+    return ok and item.Parent ~= nil and llego(item, pos)
 end
 
 local function traerRapido(item, pos, frente)
@@ -2125,37 +2164,42 @@ conectar(bInfinito.MouseButton1Click, function()
     end
 end)
 
--- Prueba de clon: clona 1 item de tu pantalla, con su prompt
--- encendido, para que lo intentes agarrar/comer/guardar tu
--- mismo. El servidor no conoce ese clon (FilteringEnabled):
--- solo existe en tu pantalla, por eso no se puede agarrar.
--- Es la misma prueba que fallo en la v12 con la carne.
-local bClon = btnL("PRUEBA: clonar 1 ítem y tratar de agarrarlo", 32)
-conectar(bClon.MouseButton1Click, function()
-    local def = fila.def or ITEMS[1]
-    local pool = candidatos(def, nil)
+-- Reparar la fila ya puesta: re-arrastra cada item visible
+-- hasta su puesto y le enciende el prompt, para que el
+-- servidor lo tenga de verdad ahi y se pueda comer/usar.
+local bReparar = btnL("REPARAR FILA: que se vea y se pueda usar", 32)
+conectar(bReparar.MouseButton1Click, function()
+    local items = {}
+    for _, item in pairs(fila.items) do
+        if item and item.Parent then table.insert(items, item) end
+    end
     local r = hrp()
-    if #pool == 0 or not r then
-        nota("No hay un " .. def.t .. " real cerca para clonar. "
-            .. "Pon primero tu fila y luego la prueba.")
+    if #items == 0 or not r then
+        nota("Pon primero tu fila y luego repara.")
         return
     end
-    local ok, clon = pcall(function() return pool[1]:Clone() end)
-    if not ok or not clon then
-        nota("El juego ni siquiera deja clonar ese ítem.")
-        return
-    end
-    clon:SetAttribute("VS99", true)
-    clon.Parent = carpetaItems()
-    for _, d in ipairs(clon:GetDescendants()) do
-        if d:IsA("ProximityPrompt") then d.Enabled = true end
-    end
-    local posiciones, frente = posicionesFila(r, 1)
-    moverItem(clon, posiciones[1] + frente * 3, frente)
-    nota("Clon puesto frente a ti. Intenta agarrarlo, comerlo o "
-        .. "guardarlo: el servidor no lo conoce, solo tú lo ves.")
-    task.delay(30, function()
-        if clon.Parent then pcall(function() clon:Destroy() end) end
+    nota("Reparando tu fila: re-asentando " .. #items
+        .. " ítems visibles para el servidor...")
+    task.spawn(function()
+        local posiciones, frente = posicionesFila(r, #items)
+        local pendientes = #items
+        local bien = 0
+        for i, item in ipairs(items) do
+            task.spawn(function()
+                if traerRapido(item, posiciones[i], frente) then
+                    bien = bien + 1
+                end
+                pendientes = pendientes - 1
+            end)
+        end
+        local espera = 0
+        while pendientes > 0 and espera < 10 do
+            task.wait(0.02); espera = espera + 0.02
+        end
+        nota("Fila reparada: " .. bien .. " de " .. #items
+            .. " asentados. Prueba a comer uno ahora.")
+        registrar("REPARAR FILA: " .. bien .. "/" .. #items
+            .. " asentados visibles.")
     end)
 end)
 
@@ -2238,11 +2282,19 @@ conectar(bComer.MouseButton1Click, function()
             local posiciones, frente = posicionesFila(r, 1)
             traerRapido(item, posiciones[1], frente)
         end
-        local ok = pcall(function()
-            consumir:InvokeServer(refItem(item))
-        end)
-        nota(ok and "Comido. La fila se rellena sola."
-            or "El servidor no aceptó comerlo; inténtalo otra vez.")
+        pcall(function() consumir:InvokeServer(refItem(item)) end)
+        task.wait(0.3)
+        if item.Parent then
+            -- Respaldo: el prompt de comer del propio juego
+            local prompt = promptDe(item,
+                { "eat", "consume", "comer" })
+            if prompt then dispararPrompt(prompt) end
+            task.wait(0.3)
+        end
+        nota(not item.Parent
+            and "Comido. La fila se rellena sola."
+            or "El servidor no lo dejó comer; toca REPARAR FILA "
+                .. "y prueba otra vez. Mira el Log.")
     end)
 end)
 
@@ -2852,10 +2904,10 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v49 · borré " .. clonesBorrados
+    nota("v50 · borré " .. clonesBorrados
         .. " clones falsos. Fila infinita: agarra uno y repongo otro real solo.")
 else
-    nota("v49 · todo al momento: escribe la cantidad, toca el ítem y "
+    nota("v50 · todo al momento: escribe la cantidad, toca el ítem y "
         .. "agarra sin parar, repongo cada uno solo.")
 end
-print("[VS99] v49 cargado")
+print("[VS99] v50 cargado")
