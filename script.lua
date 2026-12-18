@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v48 · Delta
+--  VENICE SHOP · 99 NITF · v49 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -147,7 +147,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v48"; title.Parent = main
+title.Text = "VENICE SHOP v49"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -654,36 +654,65 @@ local function llego(item, pos)
     return donde ~= nil and distXZ(donde, pos) <= 4
 end
 
--- Arrastre rapido de un item: pedir, mover y soltar seguidos, sin
--- esperar a comprobar. La comprobacion se hace una sola vez al final
--- para todos, y solo se reintenta lo que haya fallado.
-local function traerRapido(item, pos, frente)
+-- Arrastre VISIBLE para el servidor y los demas jugadores.
+-- El teletransporte instantaneo era el error: tu veias el item
+-- en la fila y lo podias agarrar en tu pantalla, pero el
+-- servidor lo seguia viendo donde estaba, los demas no lo
+-- veian en la fila y al comer se soltaba (el servidor valida
+-- la distancia real). La forma que usan los scripts que si
+-- replican es arrastrar por pasos a ~420 studs/s con el
+-- arrastre del juego abierto: el servidor sigue el item,
+-- todos lo ven llegar y queda de verdad en su puesto.
+-- Todos los items viajan a la vez, en paralelo.
+local function arrastrarVisible(item, pos, frente, velocidad)
     if not item or not item.Parent then return false end
     local inicio, fin = remotesArrastre()
     local ref = refItem(item)
+    local origen = posicionModelo(item)
+    if not origen then return false end
     if inicio then pcall(function() inicio:FireServer(ref) end) end
-    local ok = moverItem(item, pos, frente)
+    task.wait(0.08) -- que el servidor te de el control fisico
+    local dist = distXZ(origen, pos)
+    local ok = true
+    if dist > 12 then
+        local pasos = math.max(2, math.ceil(dist / (velocidad * 0.033)))
+        for i = 1, pasos do
+            if not item.Parent then ok = false break end
+            local t = i / pasos
+            local paso = Vector3.new(
+                origen.X + (pos.X - origen.X) * t,
+                origen.Y + (pos.Y - origen.Y) * t
+                    + math.sin(t * math.pi) * 5,
+                origen.Z + (pos.Z - origen.Z) * t)
+            moverItem(item, paso, frente)
+            task.wait(0.033)
+        end
+    end
+    if ok then ok = moverItem(item, pos, frente) end
+    task.wait(0.12) -- asentado en el puesto antes de soltar
     if fin then pcall(function() fin:FireServer(ref) end) end
-    return ok
+    task.wait(0.15)
+    return ok and llego(item, pos)
+end
+
+local function traerRapido(item, pos, frente)
+    if arrastrarVisible(item, pos, frente, 420) then return true end
+    -- Si el servidor lo devolvio, segundo intento mas lento.
+    if item and item.Parent then
+        return arrastrarVisible(item, pos, frente, 200)
+    end
+    return false
 end
 
 -- Arrastre con calma y comprobacion, para reintentos y para la
 -- prueba de la pestana Server.
 local function traerItem(item, pos, frente)
     if not item or not item.Parent then return false end
-    local inicio, fin = remotesArrastre()
-    local ref = refItem(item)
-    if inicio then pcall(function() inicio:FireServer(ref) end) end
-    task.wait(0.01)
-    local ok = moverItem(item, pos, frente)
+    local ok = traerRapido(item, pos, frente)
     for _, d in ipairs(item:GetDescendants()) do
         if d:IsA("ProximityPrompt") then d.Enabled = true end
     end
-    task.wait(0.01)
-    if fin then pcall(function() fin:FireServer(ref) end) end
-    if not ok then return false end
-    task.wait(0.03)
-    return llego(item, pos)
+    return ok
 end
 
 local promptDe, dispararPrompt
@@ -1237,7 +1266,7 @@ local function ponerEnFila(def, cantidad)
                 end)
             end
             local espera = 0
-            while pendientes > 0 and espera < 3 do
+            while pendientes > 0 and espera < 8 do
                 task.wait(0.02)
                 espera = espera + 0.02
             end
@@ -1280,7 +1309,7 @@ local function ponerEnFila(def, cantidad)
                 end)
             end
             local espera = 0
-            while pendientes > 0 and espera < 3 do
+            while pendientes > 0 and espera < 8 do
                 task.wait(0.02)
                 espera = espera + 0.02
             end
@@ -2154,6 +2183,23 @@ conectar(bSaco.MouseButton1Click, function()
     end
     nota("Guardando " .. #items .. " en tu saco...")
     task.spawn(function()
+        -- Re-asentar cada uno arrastrandolo visible hasta ti,
+        -- para que el servidor lo tenga de verdad a tu lado.
+        local r = hrp()
+        if r then
+            local posiciones, frente = posicionesFila(r, #items)
+            local pendientesViaje = #items
+            for i, item in ipairs(items) do
+                task.spawn(function()
+                    traerRapido(item, posiciones[i], frente)
+                    pendientesViaje = pendientesViaje - 1
+                end)
+            end
+            local esperaViaje = 0
+            while pendientesViaje > 0 and esperaViaje < 8 do
+                task.wait(0.02); esperaViaje = esperaViaje + 0.02
+            end
+        end
         local guardados = 0
         local pendientes = #items
         for _, item in ipairs(items) do
@@ -2166,7 +2212,7 @@ conectar(bSaco.MouseButton1Click, function()
             end)
         end
         local espera = 0
-        while pendientes > 0 and espera < 3 do
+        while pendientes > 0 and espera < 8 do
             task.wait(0.02); espera = espera + 0.02
         end
         nota("Guardados " .. guardados .. " de " .. #items
@@ -2185,8 +2231,18 @@ conectar(bComer.MouseButton1Click, function()
         return
     end
     task.spawn(function()
-        pcall(function() consumir:InvokeServer(refItem(item)) end)
-        nota("Comido. La fila se rellena sola.")
+        -- Arrastrarlo visible hasta ti antes de comer: si el
+        -- servidor lo ve lejos, al comer se suelta sin comer.
+        local r = hrp()
+        if r then
+            local posiciones, frente = posicionesFila(r, 1)
+            traerRapido(item, posiciones[1], frente)
+        end
+        local ok = pcall(function()
+            consumir:InvokeServer(refItem(item))
+        end)
+        nota(ok and "Comido. La fila se rellena sola."
+            or "El servidor no aceptó comerlo; inténtalo otra vez.")
     end)
 end)
 
@@ -2255,7 +2311,7 @@ conectar(bMolino.MouseButton1Click, function()
             end
         end
         local espera = 0
-        while pendientes > 0 and espera < 3 do
+        while pendientes > 0 and espera < 8 do
             task.wait(0.02)
             espera = espera + 0.02
         end
@@ -2796,10 +2852,10 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v48 · borré " .. clonesBorrados
+    nota("v49 · borré " .. clonesBorrados
         .. " clones falsos. Fila infinita: agarra uno y repongo otro real solo.")
 else
-    nota("v48 · todo al momento: escribe la cantidad, toca el ítem y "
+    nota("v49 · todo al momento: escribe la cantidad, toca el ítem y "
         .. "agarra sin parar, repongo cada uno solo.")
 end
-print("[VS99] v48 cargado")
+print("[VS99] v49 cargado")
