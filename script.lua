@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v46 · Delta
+--  VENICE SHOP · 99 NITF · v47 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -147,7 +147,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v46"; title.Parent = main
+title.Text = "VENICE SHOP v47"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -2045,6 +2045,40 @@ conectar(bInfinito.MouseButton1Click, function()
     end
 end)
 
+-- Prueba de clon: clona 1 item de tu pantalla, con su prompt
+-- encendido, para que lo intentes agarrar/comer/guardar tu
+-- mismo. El servidor no conoce ese clon (FilteringEnabled):
+-- solo existe en tu pantalla, por eso no se puede agarrar.
+-- Es la misma prueba que fallo en la v12 con la carne.
+local bClon = btnL("PRUEBA: clonar 1 ítem y tratar de agarrarlo", 32)
+conectar(bClon.MouseButton1Click, function()
+    local def = fila.def or ITEMS[1]
+    local pool = candidatos(def, nil)
+    local r = hrp()
+    if #pool == 0 or not r then
+        nota("No hay un " .. def.t .. " real cerca para clonar. "
+            .. "Pon primero tu fila y luego la prueba.")
+        return
+    end
+    local ok, clon = pcall(function() return pool[1]:Clone() end)
+    if not ok or not clon then
+        nota("El juego ni siquiera deja clonar ese ítem.")
+        return
+    end
+    clon:SetAttribute("VS99", true)
+    clon.Parent = carpetaItems()
+    for _, d in ipairs(clon:GetDescendants()) do
+        if d:IsA("ProximityPrompt") then d.Enabled = true end
+    end
+    local posiciones, frente = posicionesFila(r, 1)
+    moverItem(clon, posiciones[1] + frente * 3, frente)
+    nota("Clon puesto frente a ti. Intenta agarrarlo, comerlo o "
+        .. "guardarlo: el servidor no lo conoce, solo tú lo ves.")
+    task.delay(30, function()
+        if clon.Parent then pcall(function() clon:Destroy() end) end
+    end)
+end)
+
 secL("Cantidad exacta por toque (sin límite)")
 cajaCantidad = cajaL("Cantidad", tostring(S.cantidad))
 conectar(cajaCantidad.FocusLost, function() fijarCantidad(cajaCantidad.Text, true) end)
@@ -2651,10 +2685,10 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v46 · borré " .. clonesBorrados
+    nota("v47 · borré " .. clonesBorrados
         .. " clones falsos. Fila infinita: agarra uno y repongo otro real solo.")
 else
-    nota("v46 · todo al momento: escribe la cantidad, toca el ítem y "
+    nota("v47 · todo al momento: escribe la cantidad, toca el ítem y "
         .. "agarra sin parar, repongo cada uno solo.")
 end
-print("[VS99] v46 cargado")
+print("[VS99] v47 cargado")
