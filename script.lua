@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v45 · Delta
+--  VENICE SHOP · 99 NITF · v46 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -11,8 +11,11 @@
 --  repuesto sale del servidor, del mapa, de cofres que se
 --  reabren, de plantar la misma semilla/brote una y otra vez
 --  (el servidor crea la planta nueva), de cazar o de enemigos.
---  Si en ese momento no hay fuente, sigue reintentando solo
---  cada 15 segundos hasta que aparezca mas en el servidor.
+--  TODO AL MOMENTO: cofres, caza, tala y plantadas salen en
+--  paralelo en una sola rafaga, sin fases ni esperas, y el
+--  vigilante revisa cada 0.1s: agarras uno y el repuesto
+--  aparece en su puesto al instante. Si el servidor no tiene
+--  mas en ese momento, reintenta solo cada 2 segundos.
 --  Revive a todos los del servidor si mueren: venda en mano,
 --  junto al cuerpo, interaccion de revivir, y de vuelta a tu sitio.
 --  Si pides 200, salen 200 SIN teletransportarte: abre los cofres
@@ -144,7 +147,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v45"; title.Parent = main
+title.Text = "VENICE SHOP v46"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -671,15 +674,15 @@ local function traerItem(item, pos, frente)
     local inicio, fin = remotesArrastre()
     local ref = refItem(item)
     if inicio then pcall(function() inicio:FireServer(ref) end) end
-    task.wait(0.02)
+    task.wait(0.01)
     local ok = moverItem(item, pos, frente)
     for _, d in ipairs(item:GetDescendants()) do
         if d:IsA("ProximityPrompt") then d.Enabled = true end
     end
-    task.wait(0.03)
+    task.wait(0.01)
     if fin then pcall(function() fin:FireServer(ref) end) end
     if not ok then return false end
-    task.wait(0.08)
+    task.wait(0.03)
     return llego(item, pos)
 end
 
@@ -694,19 +697,20 @@ local abrirCofresCargados, generarSegunTipo
 
 -- Abrir cofres ya cargados disparando su prompt desde donde estas
 abrirCofresCargados = function(forzar)
-    -- Cofre que no suelta botin (bloqueado: arbol madre, cueva de
-    -- ranas...) queda marcado y NO se vuelve a tocar: nada de
-    -- llenar la pantalla de mensajes rojos. Solo se reabren los
-    -- cofres que ya soltaron botin alguna vez.
+    -- TODOS los cofres cargados a la vez, en paralelo y sin tope:
+    -- nada de abrir 4 y esperar. Cofre que no suelta botin
+    -- (bloqueado: arbol madre, cueva de ranas...) queda marcado
+    -- y NO se vuelve a tocar. Solo se reabren los productivos.
     local r = hrp()
     local carpeta = carpetaItems()
     local function totalItems()
         return carpeta and #carpeta:GetChildren() or 0
     end
-    local abiertos = 0
+    local antes = totalItems()
+    local disparados = {}
     local promptsVistos = {}
     for _, o in ipairs(workspace:GetDescendants()) do
-        if generando.cancelar or abiertos >= 4 then break end
+        if generando.cancelar then break end
         local nombreBajo = (o.Name or ""):lower()
         if o:IsA("Model")
             and nombreBajo:find("chest", 1, true)
@@ -716,32 +720,33 @@ abrirCofresCargados = function(forzar)
             and (not o:GetAttribute("VS99Abierto")
                 or (forzar and o:GetAttribute("VS99Productivo"))) then
             local pos = posicionModelo(o)
-            if not r or not pos or distXZ(pos, r.Position) <= 200 then
-                local antes = totalItems()
+            if not r or not pos or distXZ(pos, r.Position) <= 400 then
                 local prompt = promptDe(o, { "open", "abrir" })
                 if prompt and promptsVistos[prompt] then
                     o:SetAttribute("VS99Bloqueado", true)
                 elseif prompt then
                     promptsVistos[prompt] = true
                     o:SetAttribute("VS99Abierto", true)
-                    if dispararPrompt(prompt) then
-                    abiertos = abiertos + 1
-                    task.wait(0.25)
-                    if totalItems() > antes then
-                        o:SetAttribute("VS99Productivo", true)
-                    elseif not o:GetAttribute("VS99Productivo") then
-                        o:SetAttribute("VS99Bloqueado", true)
-                    end
-                    else
-                        o:SetAttribute("VS99Bloqueado", true)
-                    end
+                    table.insert(disparados, o)
+                    task.spawn(function() dispararPrompt(prompt) end)
                 else
                     o:SetAttribute("VS99Bloqueado", true)
                 end
             end
         end
     end
-    return abiertos
+    if #disparados > 0 then
+        task.wait(0.15)
+        local solto = totalItems() > antes
+        for _, o in ipairs(disparados) do
+            if solto then
+                o:SetAttribute("VS99Productivo", true)
+            elseif not o:GetAttribute("VS99Productivo") then
+                o:SetAttribute("VS99Bloqueado", true)
+            end
+        end
+    end
+    return #disparados
 end
 
 local function buscarHerramienta(patrones)
@@ -766,7 +771,7 @@ local function equiparHerramienta(patrones)
         if not ok then
             pcall(function() tool.Parent = lp.Character end)
         end
-        task.wait(0.25)
+        task.wait(0.05)
     end
     return tool
 end
@@ -885,7 +890,7 @@ local function plantarRepetido(semilla, veces, radioBase)
     if fin then
         pcall(function() fin:FireServer(refItem(semilla)) end)
     end
-    task.wait(0.2)
+    task.wait(0.05)
     return plantadas
 end
 
@@ -911,7 +916,7 @@ generarSegunTipo = function(def, faltan)
             end
             -- El mismo brote plantado una y otra vez en circulo:
             -- el juego genera un arbol nuevo por cada plantada
-            local plantadas = faltan and math.min(120, faltan * 2) or 60
+            local plantadas = faltan and math.min(300, faltan * 3) or 90
             local pendientes = 0
             for i = 1, plantadas do
                 if generando.cancelar then break end
@@ -938,7 +943,7 @@ generarSegunTipo = function(def, faltan)
             if fin then
                 pcall(function() fin:FireServer(refItem(brote)) end)
             end
-            task.wait(0.2)
+            task.wait(0.05)
         end
         -- Talar con el remote de dano, todos a la vez, sin moverte
         if hacha then
@@ -958,7 +963,7 @@ generarSegunTipo = function(def, faltan)
                     end
                 end
                 if vivos == 0 then break end
-                task.wait(0.15)
+                task.wait(0.05)
             end
         end
     elseif def.k == "bayas" or def.k == "uvas" or def.k == "pastel"
@@ -970,7 +975,7 @@ generarSegunTipo = function(def, faltan)
                 { p = { "Berry Seeds", "Berry Seed" } }, nil)
             if #semillas > 0 then
                 plantarRepetido(semillas[1],
-                    faltan and math.min(60, faltan * 2) or 30, 12)
+                    faltan and math.min(150, faltan * 3) or 45, 12)
             end
         end
         -- Cosechar arbustos, parcelas y estanques con su prompt real
@@ -991,7 +996,7 @@ generarSegunTipo = function(def, faltan)
         end
         registrar(def.t .. ": cosechados " .. cosechados .. " puntos.")
         abrirCofresCargados(true)
-        task.wait(0.3)
+        task.wait(0.05)
     elseif def.k == "zanahoria" then
         -- Cosechar zanahorias silvestres y de parcelas con su prompt
         for _, o in ipairs(workspace:GetDescendants()) do
@@ -1015,7 +1020,7 @@ generarSegunTipo = function(def, faltan)
             if inicio then
                 pcall(function() inicio:FireServer(refItem(semilla)) end)
             end
-            local plantadas = faltan and math.min(120, faltan * 2) or 60
+            local plantadas = faltan and math.min(300, faltan * 3) or 90
             local pendientes = 0
             for i = 1, plantadas do
                 if generando.cancelar then break end
@@ -1054,7 +1059,7 @@ generarSegunTipo = function(def, faltan)
             end
         end
         abrirCofresCargados(true)
-        task.wait(0.3)
+        task.wait(0.05)
     elseif def.k == "carne" then
         -- Cazar donde estan, todos a la vez: nada de arrastrarte
         -- el animal vivo. La carne cae al mapa y luego va a tu fila.
@@ -1081,11 +1086,11 @@ generarSegunTipo = function(def, faltan)
                     end
                 end
                 if vivos == 0 then break end
-                task.wait(0.2)
+                task.wait(0.05)
             end
         end
         abrirCofresCargados(true)
-        task.wait(0.3)
+        task.wait(0.05)
     else
         -- Armas, vendas, municion, hierro...: cofres en bucle,
         -- enemigos que sueltan botin al morir y crafteo del juego
@@ -1110,11 +1115,11 @@ generarSegunTipo = function(def, faltan)
                     end
                 end
                 if vivos == 0 then break end
-                task.wait(0.2)
+                task.wait(0.05)
             end
         end
         abrirCofresCargados(true)
-        task.wait(0.3)
+        task.wait(0.05)
     end
 end
 
@@ -1186,7 +1191,7 @@ local function ponerEnFila(def, cantidad)
                 espera = espera + 0.02
             end
         end
-        task.wait(0.12)
+        task.wait(0.03)
         local puestos = 0
         local fallos = {}
         for _, a in ipairs(asignaciones) do
@@ -1249,43 +1254,49 @@ local function ponerEnFila(def, cantidad)
     local aTraer = math.min(cantidad - tengo, #pool)
     if aTraer > 0 then colocar(puestosLibres(aTraer), pool) end
 
-    -- 2) Abrir TODOS los cofres ya cargados sin moverte de tu sitio:
-    -- su botin (armas alienigenas, vendas, hierro, comida) entra al
-    -- mapa y se trae a tu fila. Nada de teletransportarte por ahi.
-    if tengo + nuevos < cantidad and not generando.cancelar and gui.Parent then
-        nota("Generando tus " .. cantidad .. " " .. def.t
-            .. ": abriendo cofres (" .. (tengo + nuevos)
-            .. " de " .. cantidad .. ")...")
-        abrirCofresCargados()
-        local pool2 = candidatos(def, excluir())
-        registrar(def.t .. ": tras cofres hay " .. #pool2 .. ".")
-        local traer = math.min(cantidad - tengo - nuevos, #pool2)
-        if traer > 0 then colocar(puestosLibres(traer), pool2) end
-    end
-
-    -- 3) Generar lo que falte en tu propia fogata, sin moverte:
-    -- madera talando y replantando brotes, carne cazando animales.
+    -- 2) TODO AL MOMENTO, en una sola rafaga en paralelo:
+    -- cofres + generar segun tipo (talar/plantar/cazar/enemigos)
+    -- a la vez, y en cuanto aparece botin va a la fila. Sin
+    -- fases en fila india ni esperas entre una cosa y otra.
     local rondasSinProgreso = 0
-    while tengo + nuevos < cantidad and not generando.cancelar and gui.Parent
-        and rondasSinProgreso < 10 do
+    while tengo + nuevos < cantidad and not generando.cancelar
+        and gui.Parent and rondasSinProgreso < 4 do
         local antes = tengo + nuevos
-        nota("Generando tus " .. cantidad .. " " .. def.t
-            .. " en tu fogata: " .. antes .. " de " .. cantidad .. "...")
-        generarSegunTipo(def, cantidad)
-        local pool3 = candidatos(def, excluir())
-        registrar(def.t .. ": tras generar hay " .. #pool3
-            .. ", en fila van " .. (tengo + nuevos) .. ".")
-        local traer = math.min(cantidad - tengo - nuevos, #pool3)
-        if traer > 0 then colocar(puestosLibres(traer), pool3) end
+        nota("Poniendo tus " .. cantidad .. " " .. def.t
+            .. " al momento: " .. antes .. " de " .. cantidad .. "...")
+        local pendientes = 2
+        task.spawn(function()
+            pcall(abrirCofresCargados, rondasSinProgreso > 0)
+            pendientes = pendientes - 1
+        end)
+        task.spawn(function()
+            pcall(generarSegunTipo, def, cantidad)
+            pendientes = pendientes - 1
+        end)
+        -- Mientras la rafaga trabaja, lo que ya aparecio en el
+        -- mapa va entrando a la fila sin esperar a que acabe.
+        local esperaRafaga = 0
+        while pendientes > 0 and esperaRafaga < 6
+            and not generando.cancelar and gui.Parent do
+            task.wait(0.05)
+            esperaRafaga = esperaRafaga + 0.05
+            if tengo + nuevos < cantidad then
+                local pool = candidatos(def, excluir())
+                local traer = math.min(cantidad - tengo - nuevos, #pool)
+                if traer > 0 then
+                    colocar(puestosLibres(traer), pool)
+                end
+            end
+        end
+        if tengo + nuevos < cantidad then
+            local pool = candidatos(def, excluir())
+            registrar(def.t .. ": tras la rafaga hay " .. #pool
+                .. ", en fila van " .. (tengo + nuevos) .. ".")
+            local traer = math.min(cantidad - tengo - nuevos, #pool)
+            if traer > 0 then colocar(puestosLibres(traer), pool) end
+        end
         if tengo + nuevos <= antes then
             rondasSinProgreso = rondasSinProgreso + 1
-            abrirCofresCargados(true)
-            local pool4 = candidatos(def, excluir())
-            local traer4 = math.min(cantidad - tengo - nuevos, #pool4)
-            if traer4 > 0 then
-                colocar(puestosLibres(traer4), pool4)
-                rondasSinProgreso = 0
-            end
         else
             rondasSinProgreso = 0
         end
@@ -1402,7 +1413,7 @@ ponerItems = function(def)
         local ok, count, motivo, nuevos = pcall(ponerEnFila, def, cantidad)
         if generando.token == miToken then generando.activo = false end
         if ok and count and count < cantidad and S.infinito then
-            reintentoInfinito = 15
+            reintentoInfinito = 2
         end
         if actualizarEstado then actualizarEstado() end
         if not ok then
@@ -1951,13 +1962,13 @@ end)
 -- items del servidor), repone otro REAL en su puesto sin que
 -- toques nada. Asi la fila nunca se acaba: es ilimitada de
 -- verdad, no un clon de pantalla. Si el servidor no tiene mas
--- en ese momento, reintenta solo cada 15 segundos (cofres que
+-- en ese momento, reintenta solo cada 2 segundos (cofres que
 -- se reabren, animales y enemigos que reaparecen, plantas).
 task.spawn(function()
     while gui.Parent do
-        task.wait(1)
+        task.wait(0.1)
         if reintentoInfinito > 0 then
-            reintentoInfinito = reintentoInfinito - 1
+            reintentoInfinito = reintentoInfinito - 0.1
         end
         if S.infinito and not infinitoPausado and fila.def
             and fila.objetivo > 0 and reintentoInfinito <= 0
@@ -1991,13 +2002,13 @@ task.spawn(function()
                     nota("Repuesto: tu fila sigue en " .. objetivo
                         .. " " .. def.t .. " reales. Infinita.")
                 elseif ok and count and count > tengo then
-                    reintentoInfinito = 3
+                    reintentoInfinito = 0
                     registrar(def.t .. ": repuestos hasta " .. count
                         .. " de " .. objetivo .. ", sigo solo.")
                 else
-                    reintentoInfinito = 15
+                    reintentoInfinito = 2
                     registrar(def.t .. ": el servidor no tiene mas "
-                        .. "ahora; reintento solo en 15s.")
+                        .. "ahora; reintento solo en 2s.")
                 end
             end
         end
@@ -2640,10 +2651,10 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v45 · borré " .. clonesBorrados
+    nota("v46 · borré " .. clonesBorrados
         .. " clones falsos. Fila infinita: agarra uno y repongo otro real solo.")
 else
-    nota("v45 · fila infinita: escribe la cantidad, toca el ítem y "
+    nota("v46 · todo al momento: escribe la cantidad, toca el ítem y "
         .. "agarra sin parar, repongo cada uno solo.")
 end
-print("[VS99] v45 cargado")
+print("[VS99] v46 cargado")
