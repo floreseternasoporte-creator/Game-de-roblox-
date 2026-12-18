@@ -1,5 +1,5 @@
 --=============================================================
---  VENICE SHOP · 99 NITF · v50 · Delta
+--  VENICE SHOP · 99 NITF · v51 · Delta
 --  Sin lluvia y sin clones falsos: trae items REALES del mapa
 --  (workspace.Items) con los remotes de arrastre del juego y los
 --  pone en fila frente a ti, ya en el suelo. Como son reales,
@@ -147,7 +147,7 @@ title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold
 title.TextSize = 12; title.TextColor3 = Color3.fromRGB(120, 175, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Active = true
-title.Text = "VENICE SHOP v50"; title.Parent = main
+title.Text = "VENICE SHOP v51"; title.Parent = main
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(24, 22); close.Position = UDim2.new(1, -32, 0, 3)
@@ -692,11 +692,14 @@ local function arrastrarVisible(item, pos, frente, velocidad)
         parte.AssemblyAngularVelocity = Vector3.zero
     end
     if inicio then pcall(function() inicio:FireServer(ref) end) end
-    task.wait(0.08) -- que el servidor te de el control fisico
+    task.wait(0.03) -- que el servidor te de el control fisico
     local dist = distXZ(origen, pos)
     local ok = true
     if dist > 12 then
-        local pasos = math.max(2, math.ceil(dist / (velocidad * 0.033)))
+        -- Caida al momento: el viaje dura como maximo ~0.3s
+        -- venga de donde venga, en pasos que el servidor sigue.
+        local pasos = math.min(10,
+            math.max(2, math.ceil(dist / (velocidad * 0.03))))
         for i = 1, pasos do
             if not item.Parent then ok = false break end
             local t = i / pasos
@@ -706,12 +709,12 @@ local function arrastrarVisible(item, pos, frente, velocidad)
                     + math.sin(t * math.pi) * 5,
                 origen.Z + (pos.Z - origen.Z) * t)
             moverItem(item, paso, frente)
-            task.wait(0.033)
+            task.wait(0.03)
         end
     end
     -- Soltar desde un poco arriba de su puesto, como el juego
     if ok then ok = moverItem(item, pos + Vector3.new(0, 1.2, 0), frente) end
-    task.wait(0.12)
+    task.wait(0.05)
     if fin then pcall(function() fin:FireServer(ref) end) end
     for _, parte in ipairs(partes) do
         if parte.Parent then
@@ -730,15 +733,22 @@ local function arrastrarVisible(item, pos, frente, velocidad)
     for _, d in ipairs(item:GetDescendants()) do
         if d:IsA("ProximityPrompt") then d.Enabled = true end
     end
-    task.wait(0.25) -- que caiga y el servidor lo asiente
+    task.wait(0.1) -- que caiga y el servidor lo asiente
     return ok and item.Parent ~= nil and llego(item, pos)
 end
 
 local function traerRapido(item, pos, frente)
-    if arrastrarVisible(item, pos, frente, 420) then return true end
-    -- Si el servidor lo devolvio, segundo intento mas lento.
+    -- Bug de caida instantanea: velocidad segun distancia para
+    -- que todo caiga al momento (~0.3s) sin teletransporte seco.
+    local origen = posicionModelo(item)
+    local dist = origen and distXZ(origen, pos) or 0
+    local velocidad = math.max(900, dist / 0.3)
+    if arrastrarVisible(item, pos, frente, velocidad) then
+        return true
+    end
+    -- Si el servidor lo devolvio, segundo intento visible lento.
     if item and item.Parent then
-        return arrastrarVisible(item, pos, frente, 200)
+        return arrastrarVisible(item, pos, frente, 420)
     end
     return false
 end
@@ -2904,10 +2914,10 @@ actualizarEstado()
 conectar(lp.Idled, function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
 local clonesBorrados = limpiarClonesViejos()
 if clonesBorrados > 0 then
-    nota("v50 · borré " .. clonesBorrados
+    nota("v51 · borré " .. clonesBorrados
         .. " clones falsos. Fila infinita: agarra uno y repongo otro real solo.")
 else
-    nota("v50 · todo al momento: escribe la cantidad, toca el ítem y "
+    nota("v51 · todo al momento: escribe la cantidad, toca el ítem y "
         .. "agarra sin parar, repongo cada uno solo.")
 end
-print("[VS99] v50 cargado")
+print("[VS99] v51 cargado")
